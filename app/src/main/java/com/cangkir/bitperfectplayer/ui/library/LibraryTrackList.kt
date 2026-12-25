@@ -139,6 +139,7 @@ internal fun TrackListView(
         state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 12.dp),
+        overscrollEffect = null,
     ) {
         itemsIndexed(
             items = tracks,
@@ -150,31 +151,33 @@ internal fun TrackListView(
                 track.contentFingerprint?.lowercase()?.let { it in favoriteFingerprints } == true
             val isSelected = isSelectionMode && track.uriString in selectedTrackUris
 
-            TrackListRow(
-                track = track,
-                isActive = isActive,
-                isFavorite = isFav,
-                showTrackNumber = showTrackNumber,
-                isSelectionMode = isSelectionMode,
-                isSelected = isSelected,
-                albumArtworkLoader = albumArtworkLoader,
-                onPlay = { onPlayTracks(tracks, index) },
-                onToggleSelect = onToggleSelectTrack?.let { callback -> { callback(track) } },
-                onLongPressSelect = onLongPressSelectTrack?.let { callback -> { callback(track) } },
-                onToggleFavorite = onToggleFavorite,
-                onEnqueueNext = onEnqueueNext,
-                onEnqueueTrack = onEnqueueTrack,
-                onAddToPlaylist = onAddToPlaylist,
-                onShowTrackInfo = onShowTrackInfo,
-            )
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-                modifier = Modifier.padding(
-                    start = if (showTrackNumber) 110.dp else 76.dp,
-                    end = 16.dp,
-                ),
-            )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                TrackListRow(
+                    track = track,
+                    isActive = isActive,
+                    isFavorite = isFav,
+                    showTrackNumber = showTrackNumber,
+                    isSelectionMode = isSelectionMode,
+                    isSelected = isSelected,
+                    albumArtworkLoader = albumArtworkLoader,
+                    onPlay = { onPlayTracks(tracks, index) },
+                    onToggleSelect = onToggleSelectTrack?.let { callback -> { callback(track) } },
+                    onLongPressSelect = onLongPressSelectTrack?.let { callback -> { callback(track) } },
+                    onToggleFavorite = onToggleFavorite,
+                    onEnqueueNext = onEnqueueNext,
+                    onEnqueueTrack = onEnqueueTrack,
+                    onAddToPlaylist = onAddToPlaylist,
+                    onShowTrackInfo = onShowTrackInfo,
+                )
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                    modifier = Modifier.padding(
+                        start = if (showTrackNumber) 110.dp else 76.dp,
+                        end = 16.dp,
+                    ),
+                )
+            }
         }
     }
 }

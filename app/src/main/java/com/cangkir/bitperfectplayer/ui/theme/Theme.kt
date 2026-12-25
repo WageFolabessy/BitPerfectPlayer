@@ -2,6 +2,7 @@ package com.cangkir.bitperfectplayer.ui.theme
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SwitchColors
@@ -161,6 +162,9 @@ fun BitPerfectPlayerTheme(
     CompositionLocalProvider(
         LocalActiveDynamicTokens provides dynamicTokens,
         LocalBitPerfectExtendedColors provides extendedColors,
+        // Disable Android 12+ StretchOverscrollNode (EdgeEffect stretch/negation loop) so rapid
+        // boundary flings on Xiaomi HyperOS Android 14 never oscillate or warp crisp audio specs.
+        LocalOverscrollFactory provides null,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

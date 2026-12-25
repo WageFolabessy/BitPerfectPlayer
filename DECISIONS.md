@@ -882,3 +882,22 @@ This file records autonomous architectural, dependency, and environment decision
   - Eliminates wasted decoder reopen + ReplayGain scan overhead on mixed-sample-rate queues with zero leak risk, standardizes seek telemetry parsing across playing and paused states, and delivers fast batch playlist curation with zero new dependencies or permissions and 100% backward compatibility with existing UI tests.
 - **Rejected Alternatives:** Closing cross-rate preloaded decoders at EOS and relying on `loadTrack` to re-decode; matching playlist duplicates on bare filenames; adding batch helpers directly onto `MainViewModel.kt` instead of `PlaylistUiCoordinator`; introducing an external multi-select or bottom-sheet library.
 
+---
+
+## `D13.9` — Bottom-Overscroll Oscillation Fix Across `All Songs` & `PlaylistTrackPickerSheet` (2026-12-25)
+- **Context:**
+  - Physical device testing on POCO F4 (Android 14 / HyperOS) showed rapid back-and-forth UI oscillation when fast-scrolling past the bottom edge while selecting songs to add to a playlist, stopping only when holding the screen down.
+  - Code and Compose bytecode inspection identified three compounding contributors:
+    1. Android 12+ `StretchOverscrollNode` (`EdgeEffect` stretch/negation) in Compose Foundation `1.12.1` interacts poorly with HyperOS Android 14 edge-scroll physics on high-speed boundary flings.
+    2. Material 3 `1.4.0` `ModalBottomSheet` (`ConsumeSwipeWithinBottomSheetBoundsNestedScrollConnection`) forwards unconsumed downward post-scroll (`available.y < 0f`) and post-fling velocity (`available.y < 0f`) straight into `AnchoredDraggableState.dispatchRawDelta` / `settle(...)`.
+    3. Multi-placeable lazy items (`TrackListRow`/`PickerTrackRow` emitted beside a sibling `HorizontalDivider`) and an unlocked outer `TOP_LEVEL_HORIZONTAL_PAGER` during Library multi-select allowed extra gesture/layout instability near scroll bounds.
+- **Decision:**
+  1. Provide `LocalOverscrollFactory provides null` inside `BitPerfectPlayerTheme` ([Theme.kt](app/src/main/java/com/cangkir/bitperfectplayer/ui/theme/Theme.kt)) and `overscrollEffect = null` explicitly on `TrackListView` and `PlaylistTrackPickerSheet`.
+  2. Add `BottomSheetBoundaryScrollGuard` (`consumeBottomPostScrollY`, `consumeBottomPostFlingVelocityY`) attached via `Modifier.nestedScroll(...)` on the `LazyColumn` inside `PlaylistTrackPickerSheet` so negative Y boundary deltas/velocities are consumed locally while positive Y pull-down-to-dismiss at the top of the list keeps working.
+  3. Wrap row + divider inside a single `Column(Modifier.fillMaxWidth())` root per lazy item in `TrackListView` and `PlaylistTrackPickerSheet`.
+  4. Report `isAnyDetailOpen || isSelectionMode` to `onDetailViewOpenChanged` in `LibraryScreen` so the outer top-level pager locks alongside the Library sub-tab pager during multi-select.
+- **Rationale:**
+  - Eliminates all three software-side oscillation paths cleanly using stable, non-deprecated Compose Foundation `1.12.1` APIs with zero new dependencies, zero permissions, and crisp unwarped audio-spec typography.
+- **Rejected Alternatives:** Deprecated `LocalOverscrollConfiguration provides null`; swallowing positive Y (`> 0f`) in `NestedScrollConnection` (breaks pull-down-to-dismiss at top of `PlaylistTrackPickerSheet`); disabling sheet dragging entirely.
+
+

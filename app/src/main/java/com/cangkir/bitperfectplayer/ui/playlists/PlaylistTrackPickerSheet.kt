@@ -45,12 +45,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.cangkir.bitperfectplayer.audio.PlaybackTrack
 import com.cangkir.bitperfectplayer.library.AlbumArtworkLoader
@@ -75,6 +80,15 @@ internal fun PlaylistTrackPickerSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val bottomBoundaryScrollGuard = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
+                Offset(0f, BottomSheetBoundaryScrollGuard.consumeBottomPostScrollY(available.y))
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity =
+                Velocity(0f, BottomSheetBoundaryScrollGuard.consumeBottomPostFlingVelocityY(available.y))
+        }
+    }
     var searchQuery by remember { mutableStateOf("") }
     var selectedUris by remember(playlist.id) { mutableStateOf<Set<String>>(emptySet()) }
 
@@ -254,8 +268,10 @@ internal fun PlaylistTrackPickerSheet(
                 LazyColumn(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                        .nestedScroll(bottomBoundaryScrollGuard),
                     contentPadding = PaddingValues(bottom = 12.dp),
+                    overscrollEffect = null,
                 ) {
                     items(
                         items = filteredTracks,
@@ -264,20 +280,22 @@ internal fun PlaylistTrackPickerSheet(
                     ) { track ->
                         val alreadyAdded = track.uriString in alreadyInPlaylistUris
                         val isSelected = !alreadyAdded && track.uriString in selectedUris
-                        PickerTrackRow(
-                            track = track,
-                            alreadyAdded = alreadyAdded,
-                            isSelected = isSelected,
-                            albumArtworkLoader = albumArtworkLoader,
-                            onToggle = {
-                                selectedUris = TrackSelectionPolicy.toggleUri(selectedUris, track.uriString)
-                            },
-                        )
-                        HorizontalDivider(
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
-                            modifier = Modifier.padding(start = 104.dp, end = 16.dp),
-                        )
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            PickerTrackRow(
+                                track = track,
+                                alreadyAdded = alreadyAdded,
+                                isSelected = isSelected,
+                                albumArtworkLoader = albumArtworkLoader,
+                                onToggle = {
+                                    selectedUris = TrackSelectionPolicy.toggleUri(selectedUris, track.uriString)
+                                },
+                            )
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+                                modifier = Modifier.padding(start = 104.dp, end = 16.dp),
+                            )
+                        }
                     }
                 }
             }

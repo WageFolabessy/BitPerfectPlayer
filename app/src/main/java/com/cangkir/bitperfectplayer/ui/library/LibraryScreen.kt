@@ -237,11 +237,12 @@ fun LibraryScreen(
     val isStandaloneAlbumDetailOpen = selectedTab == LibraryTab.ALBUMS && openedGroup != null
     val isAnyAlbumDetailOpen = isStandaloneAlbumDetailOpen || isArtistAlbumDetailOpen
     val isAnyDetailOpen = openedGroup != null || openedArtistAlbumGroup != null
+    val blocksOuterPagerSwipe = isAnyDetailOpen || isSelectionMode
 
     val latestOnDetailOpenChanged by rememberUpdatedState(onDetailViewOpenChanged)
-    LaunchedEffect(isForegroundPage, isAnyDetailOpen) {
+    LaunchedEffect(isForegroundPage, blocksOuterPagerSwipe) {
         if (isForegroundPage) {
-            latestOnDetailOpenChanged(isAnyDetailOpen)
+            latestOnDetailOpenChanged(blocksOuterPagerSwipe)
         }
     }
     DisposableEffect(Unit) {

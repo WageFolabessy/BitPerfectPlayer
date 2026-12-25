@@ -6,10 +6,15 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ApplicationProvider
 import com.cangkir.bitperfectplayer.audio.PlaybackControllerState
 import com.cangkir.bitperfectplayer.audio.PlaybackTrack
@@ -18,11 +23,15 @@ import com.cangkir.bitperfectplayer.library.LibrarySnapshot
 import com.cangkir.bitperfectplayer.library.PlaylistsUiSnapshot
 import com.cangkir.bitperfectplayer.library.ResolvedPlaylist
 import com.cangkir.bitperfectplayer.library.ResolvedPlaylistEntry
+import com.cangkir.bitperfectplayer.ui.library.LIBRARY_SUBTAB_PAGER_TEST_TAG
 import com.cangkir.bitperfectplayer.ui.library.LibraryScreen
 import com.cangkir.bitperfectplayer.ui.playlists.AddToPlaylistDialog
+import com.cangkir.bitperfectplayer.ui.playlists.BottomSheetBoundaryScrollGuard
+import com.cangkir.bitperfectplayer.ui.playlists.PlaylistTrackPickerSheet
 import com.cangkir.bitperfectplayer.ui.playlists.PlaylistsScreen
 import com.cangkir.bitperfectplayer.ui.theme.BitPerfectPlayerTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -249,5 +258,122 @@ class PlaylistBatchSelectionUiTest {
         composeRule.onNodeWithText("1/2 added").assertIsDisplayed()
         composeRule.onNodeWithText("All added").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("All selected tracks already added to Complete Mix").assertIsDisplayed()
+    }
+
+    @Test
+    fun bottomSheetBoundaryScrollGuard_consumesDownwardBottomBleedAndPreservesTopDismiss() {
+        assertEquals(-42.5f, BottomSheetBoundaryScrollGuard.consumeBottomPostScrollY(-42.5f), 0f)
+        assertEquals(0f, BottomSheetBoundaryScrollGuard.consumeBottomPostScrollY(0f), 0f)
+        assertEquals(0f, BottomSheetBoundaryScrollGuard.consumeBottomPostScrollY(42.5f), 0f)
+
+        assertEquals(-1800f, BottomSheetBoundaryScrollGuard.consumeBottomPostFlingVelocityY(-1800f), 0f)
+        assertEquals(0f, BottomSheetBoundaryScrollGuard.consumeBottomPostFlingVelocityY(0f), 0f)
+        assertEquals(0f, BottomSheetBoundaryScrollGuard.consumeBottomPostFlingVelocityY(1800f), 0f)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h915dp")
+    fun libraryMultiSelect_locksOuterPagerWhileSelectingAndSettlesAfterRepeatedBottomFlings() {
+        val thirtyTracks = (1..30).map { index ->
+            track1.copy(
+                uriString = "content://test/audio/bulk_$index.flac",
+                title = "Track $index",
+                fileName = "track_$index.flac",
+                contentFingerprint = index.toString().padStart(64, '0'),
+            )
+        }
+        val lockEvents = mutableListOf<Boolean>()
+
+        composeRule.setContent {
+            BitPerfectPlayerTheme {
+                LibraryScreen(
+                    libraryState = LibrarySnapshot(allSongs = thirtyTracks),
+                    favoriteTrackUris = emptySet(),
+                    playbackState = PlaybackControllerState(),
+                    albumArtworkLoader = artworkLoader,
+                    onRefreshLibrary = {},
+                    onImportFolder = {},
+                    onPlayTracks = { _, _, _ -> },
+                    onEnqueueTrack = {},
+                    onEnqueueNext = {},
+                    onEnqueueTracks = { _, _ -> },
+                    onEnqueueTracksNext = { _, _ -> },
+                    onSetTrackSort = { _, _ -> },
+                    onSetGroupSort = { _, _ -> },
+                    onAddToPlaylist = {},
+                    onAddTracksToPlaylist = {},
+                    onShowTrackInfo = {},
+                    onToggleFavorite = {},
+                    onOpenDiagnostics = {},
+                    onDetailViewOpenChanged = { locked -> lockEvents.add(locked) },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        assertEquals(false, lockEvents.last())
+
+        composeRule.onNodeWithContentDescription("Select tracks").performClick()
+        composeRule.waitForIdle()
+        assertEquals(true, lockEvents.last())
+
+        val listNode = composeRule.onNode(hasScrollToIndexAction() and !hasTestTag(LIBRARY_SUBTAB_PAGER_TEST_TAG))
+        listNode.performScrollToIndex(29)
+        composeRule.waitForIdle()
+        repeat(3) {
+            listNode.performTouchInput { swipeUp(durationMillis = 120) }
+            composeRule.waitForIdle()
+        }
+        composeRule.onNodeWithText("Track 30").assertIsDisplayed()
+        composeRule.onNodeWithText("0 selected").assertIsDisplayed()
+
+        composeRule.onNodeWithContentDescription("Exit selection mode").performClick()
+        composeRule.waitForIdle()
+        assertEquals(false, lockEvents.last())
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h915dp")
+    fun playlistTrackPicker_repeatedBottomFlingsSettleAtEndWithoutDismissingSheet() {
+        val thirtyTracks = (1..30).map { index ->
+            track1.copy(
+                uriString = "content://test/audio/picker_$index.flac",
+                title = "Picker Track $index",
+                fileName = "picker_$index.flac",
+                contentFingerprint = (100 + index).toString().padStart(64, '0'),
+            )
+        }
+        val targetPlaylist = ResolvedPlaylist(
+            id = 9L,
+            name = "Big Mix",
+            createdAtEpochMs = 1L,
+            updatedAtEpochMs = 2L,
+            entries = emptyList(),
+        )
+        var dismissed = false
+
+        composeRule.setContent {
+            BitPerfectPlayerTheme {
+                PlaylistTrackPickerSheet(
+                    playlist = targetPlaylist,
+                    libraryTracks = thirtyTracks,
+                    albumArtworkLoader = artworkLoader,
+                    onAddTracks = {},
+                    onDismiss = { dismissed = true },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val listNode = composeRule.onNode(hasScrollToIndexAction())
+        listNode.performScrollToIndex(29)
+        composeRule.waitForIdle()
+        repeat(3) {
+            listNode.performTouchInput { swipeUp(durationMillis = 120) }
+            composeRule.waitForIdle()
+        }
+
+        assertFalse("Repeated bottom flings must not dismiss Add Songs sheet", dismissed)
+        composeRule.onNodeWithText("Add Songs").assertIsDisplayed()
+        composeRule.onNodeWithText("Picker Track 30").assertIsDisplayed()
     }
 }
