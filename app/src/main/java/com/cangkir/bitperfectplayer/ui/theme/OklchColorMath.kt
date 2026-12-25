@@ -46,6 +46,22 @@ object OklchColorMath {
         return if (diff > 180f) 360f - diff else diff
     }
 
+    /**
+     * Derives a harmonious analogous secondary hue for single-color artwork so warm golds shift
+     * toward amber-orange (never green), cool blues shift toward azure (never pink), and reds/greens
+     * retain natural studio warmth/depth.
+     */
+    fun deriveAnalogousSecondaryHue(primaryHueDeg: Float): Float {
+        val hue = normalizeHueDeg(primaryHueDeg)
+        val delta = when {
+            hue in 50f..<118f -> -32f
+            hue in 195f..<285f -> -30f
+            hue in 285f..<345f -> -32f
+            else -> 30f
+        }
+        return normalizeHueDeg(hue + delta)
+    }
+
     fun srgbChannelToLinear(channel: Double): Double {
         val c = channel.coerceIn(0.0, 1.0)
         return if (c <= 0.04045) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)
@@ -166,8 +182,10 @@ object OklchColorMath {
         darkReferenceArgb: Int,
         minContrastRatio: Double = 4.5,
         maxRelativeLuminance: Double = 0.60,
+        maxGamutChromaFraction: Float = 0.96f,
     ): Int {
         val hue = normalizeHueDeg(hueDeg)
+        val gamutFraction = maxGamutChromaFraction.coerceIn(0.20f, 0.98f)
         val darkRefLum = max(relativeLuminance(darkReferenceArgb), relativeLuminance(onAccentArgb))
         val minRequiredLum = (minContrastRatio * (darkRefLum + 0.05) - 0.05).coerceIn(0.0, 0.90)
         val ceilingLum = max(maxRelativeLuminance, minRequiredLum + 0.04).coerceAtMost(0.92)
@@ -175,7 +193,7 @@ object OklchColorMath {
         // Pick a hue-aware lightness that naturally honors yellow/gold warmth and blue/violet depth.
         val targetStartL = hueAwareInitialLightness(hue, initialLightness)
         var solvedL = targetStartL
-        var candidate = renderGamutAwareAccent(solvedL, desiredChroma, hue)
+        var candidate = renderGamutAwareAccent(solvedL, desiredChroma, hue, gamutFraction)
         val candidateLum = relativeLuminance(candidate)
 
         if (candidateLum < minRequiredLum) {
@@ -184,9 +202,10 @@ object OklchColorMath {
                 highL = 0.94f,
                 desiredChroma = desiredChroma,
                 hueDeg = hue,
-                minLum = minRequiredLum + 0.015,
+                minLum = minRequiredLum + 0.012,
+                gamutFraction = gamutFraction,
             )
-            candidate = renderGamutAwareAccent(solvedL, desiredChroma, hue)
+            candidate = renderGamutAwareAccent(solvedL, desiredChroma, hue, gamutFraction)
         } else if (candidateLum > ceilingLum) {
             // Preserve crisp warm gold/yellow saturation rather than crushing into muddy olive.
             val lowBoundL = if (hue in 65f..118f) 0.72f else 0.56f
@@ -196,8 +215,9 @@ object OklchColorMath {
                 desiredChroma = desiredChroma,
                 hueDeg = hue,
                 maxLum = ceilingLum,
+                gamutFraction = gamutFraction,
             )
-            candidate = renderGamutAwareAccent(solvedL, desiredChroma, hue)
+            candidate = renderGamutAwareAccent(solvedL, desiredChroma, hue, gamutFraction)
         }
 
         // Final contrast safety guard against both onAccent and darkReference.
@@ -207,11 +227,11 @@ object OklchColorMath {
             guardL < 0.96f &&
             (contrastRatio(candidate, darkReferenceArgb) < minContrastRatio || contrastRatio(candidate, onAccentArgb) < minContrastRatio)
         ) {
-            guardL = (guardL + 0.02f).coerceAtMost(0.96f)
+            guardL = (guardL + 0.015f).coerceAtMost(0.96f)
             if (guardL > 0.88f) {
                 guardC = (guardC * 0.85f).coerceAtLeast(0.02f)
             }
-            candidate = renderGamutAwareAccent(guardL, guardC, hue)
+            candidate = renderGamutAwareAccent(guardL, guardC, hue, gamutFraction)
         }
         return candidate
     }
@@ -231,26 +251,34 @@ object OklchColorMath {
     }
 
     private fun hueAwareInitialLightness(hueDeg: Float, baseL: Float): Float = when {
-        // Yellow/Gold range: keep high perceptual L so golds stay luminous and warm, never muddy olive.
-        hueDeg in 70f..115f -> max(baseL, 0.80f).coerceAtMost(0.84f)
-        // Deep Blue/Indigo/Violet range: moderate-high L retains deep chromatic saturation without chalky pastel.
-        hueDeg in 240f..315f -> baseL.coerceIn(0.71f, 0.78f)
-        else -> baseL.coerceIn(0.70f, 0.81f)
+        // Yellow/Gold range: keep high perceptual L so golds stay luminous and warm, never muddy olive,
+        // while staying below the dark-theme relative luminance ceiling (<= 0.65).
+        hueDeg in 70f..115f -> max(baseL + 0.09f, 0.77f).coerceAtMost(0.81f)
+        // Green/Cyan range: naturally carries higher relative luminance per OKLCH L.
+        hueDeg in 125f..225f -> (baseL + 0.02f).coerceIn(0.66f, 0.75f)
+        // Red, Orange, Blue, Violet, Magenta: allow deeper gamut-rich L so saturated covers stay bold.
+        else -> baseL.coerceIn(0.64f, 0.77f)
     }
 
-    private fun renderGamutAwareAccent(lightness: Float, desiredChroma: Float, hueDeg: Float): Int {
+    private fun renderGamutAwareAccent(lightness: Float, desiredChroma: Float, hueDeg: Float, gamutFraction: Float): Int {
         val maxC = maxInGamutChroma(lightness, hueDeg)
-        // Stay up to 96% of in-gamut chroma so colors retain purity without edge-clipping artifacts.
-        val effectiveC = min(desiredChroma, maxC * 0.96f).coerceAtLeast(0f)
+        val effectiveC = min(desiredChroma, maxC * gamutFraction).coerceAtLeast(0f)
         return oklchToSrgbArgb(lightness, effectiveC, hueDeg)
     }
 
-    private fun binarySearchLightnessForMinLum(lowL: Float, highL: Float, desiredChroma: Float, hueDeg: Float, minLum: Double): Float {
+    private fun binarySearchLightnessForMinLum(
+        lowL: Float,
+        highL: Float,
+        desiredChroma: Float,
+        hueDeg: Float,
+        minLum: Double,
+        gamutFraction: Float,
+    ): Float {
         var lo = lowL.coerceIn(0.1f, 0.96f)
         var hi = highL.coerceIn(lo, 0.96f)
         repeat(LIGHTNESS_SOLVE_STEPS) {
             val mid = (lo + hi) * 0.5f
-            val lum = relativeLuminance(renderGamutAwareAccent(mid, desiredChroma, hueDeg))
+            val lum = relativeLuminance(renderGamutAwareAccent(mid, desiredChroma, hueDeg, gamutFraction))
             if (lum < minLum) {
                 lo = mid
             } else {
@@ -260,12 +288,19 @@ object OklchColorMath {
         return hi
     }
 
-    private fun binarySearchLightnessForMaxLum(lowL: Float, highL: Float, desiredChroma: Float, hueDeg: Float, maxLum: Double): Float {
+    private fun binarySearchLightnessForMaxLum(
+        lowL: Float,
+        highL: Float,
+        desiredChroma: Float,
+        hueDeg: Float,
+        maxLum: Double,
+        gamutFraction: Float,
+    ): Float {
         var lo = lowL.coerceIn(0.40f, highL)
         var hi = highL.coerceIn(lo, 0.96f)
         repeat(LIGHTNESS_SOLVE_STEPS) {
             val mid = (lo + hi) * 0.5f
-            val lum = relativeLuminance(renderGamutAwareAccent(mid, desiredChroma, hueDeg))
+            val lum = relativeLuminance(renderGamutAwareAccent(mid, desiredChroma, hueDeg, gamutFraction))
             if (lum > maxLum) {
                 hi = mid
             } else {

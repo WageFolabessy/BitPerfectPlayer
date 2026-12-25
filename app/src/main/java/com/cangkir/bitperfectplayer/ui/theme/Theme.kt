@@ -35,6 +35,7 @@ data class BitPerfectExtendedColors(
     val spectrumHigh: Color,
     val isDynamicActive: Boolean,
     val intensity: DynamicThemeIntensity,
+    val mutedContent: Color = TextMuted,
 )
 
 private val DEFAULT_MONOCHROME_EXTENDED_COLORS = BitPerfectExtendedColors(
@@ -46,6 +47,7 @@ private val DEFAULT_MONOCHROME_EXTENDED_COLORS = BitPerfectExtendedColors(
     spectrumHigh = Color(CoverThemePaletteGenerator.MONOCHROME_STUDIO_TOKENS.spectrumHighArgb),
     isDynamicActive = false,
     intensity = DynamicThemeIntensity.SUBTLE,
+    mutedContent = Color(CoverThemePaletteGenerator.MONOCHROME_STUDIO_TOKENS.mutedContentArgb),
 )
 
 val LocalActiveDynamicTokens = compositionLocalOf<DynamicThemeTokens?> { null }
@@ -60,7 +62,7 @@ fun studioSwitchColors(): SwitchColors = SwitchDefaults.colors(
     checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
     checkedTrackColor = MaterialTheme.colorScheme.primary,
     checkedBorderColor = MaterialTheme.colorScheme.primary,
-    uncheckedThumbColor = TextMuted,
+    uncheckedThumbColor = LocalBitPerfectExtendedColors.current.mutedContent,
     uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
     uncheckedBorderColor = MaterialTheme.colorScheme.outline,
 )
@@ -127,6 +129,7 @@ private fun rememberAnimatedExtendedColors(tokens: DynamicThemeTokens, isDynamic
     val spectrumLow by rememberAnimatedThemeColor(tokens.spectrumLowArgb, "spectrumLow")
     val spectrumMid by rememberAnimatedThemeColor(tokens.spectrumMidArgb, "spectrumMid")
     val spectrumHigh by rememberAnimatedThemeColor(tokens.spectrumHighArgb, "spectrumHigh")
+    val mutedContent by rememberAnimatedThemeColor(tokens.mutedContentArgb, "mutedContent")
     return BitPerfectExtendedColors(
         highlightPeak = highlightPeak,
         glowPrimary = glowPrimary,
@@ -136,6 +139,7 @@ private fun rememberAnimatedExtendedColors(tokens: DynamicThemeTokens, isDynamic
         spectrumHigh = spectrumHigh,
         isDynamicActive = isDynamicActive,
         intensity = tokens.intensity,
+        mutedContent = mutedContent,
     )
 }
 

@@ -41,7 +41,7 @@ import androidx.compose.ui.unit.dp
 import com.cangkir.bitperfectplayer.audio.AudioFormatFormatter
 import com.cangkir.bitperfectplayer.audio.ReplayGainProcessor
 import com.cangkir.bitperfectplayer.library.TrackTechnicalInfo
-import com.cangkir.bitperfectplayer.ui.theme.TextMuted
+import com.cangkir.bitperfectplayer.ui.theme.LocalBitPerfectExtendedColors
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
@@ -186,7 +186,7 @@ fun TrackInfoBottomSheet(info: TrackTechnicalInfo, onCopiedMessage: (String) -> 
                         Text(
                             text = "SHA-256 Fingerprint",
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextMuted,
+                            color = LocalBitPerfectExtendedColors.current.mutedContent,
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
@@ -196,7 +196,11 @@ fun TrackInfoBottomSheet(info: TrackTechnicalInfo, onCopiedMessage: (String) -> 
                                 else -> "Unavailable"
                             },
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            color = if (!fp.isNullOrBlank()) MaterialTheme.colorScheme.primary else TextMuted,
+                            color = if (!fp.isNullOrBlank()) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                LocalBitPerfectExtendedColors.current.mutedContent
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -270,7 +274,7 @@ private fun InfoRow(label: String, value: String) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = TextMuted,
+            color = LocalBitPerfectExtendedColors.current.mutedContent,
             maxLines = 1,
             softWrap = false,
         )

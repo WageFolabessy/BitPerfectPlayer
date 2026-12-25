@@ -16,6 +16,7 @@ internal class RootPagerNavigator {
     var isPlaylistsDetailOpen: Boolean by mutableStateOf(false)
     var isLibraryPageForeground: Boolean by mutableStateOf(true)
     var isPlaylistsPageForeground: Boolean by mutableStateOf(false)
+    var isNowPlayingPageForeground: Boolean by mutableStateOf(false)
 }
 
 @Composable

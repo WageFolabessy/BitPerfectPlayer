@@ -63,7 +63,7 @@ import com.cangkir.bitperfectplayer.ui.InlineSortTriggerButton
 import com.cangkir.bitperfectplayer.ui.TrackArtworkThumbnail
 import com.cangkir.bitperfectplayer.ui.dragHandleReorderPointer
 import com.cangkir.bitperfectplayer.ui.theme.CoralWarning
-import com.cangkir.bitperfectplayer.ui.theme.TextMuted
+import com.cangkir.bitperfectplayer.ui.theme.LocalBitPerfectExtendedColors
 
 @Composable
 internal fun PlaylistDetailView(
@@ -171,7 +171,7 @@ internal fun PlaylistDetailView(
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
                     contentDescription = null,
-                    tint = TextMuted,
+                    tint = LocalBitPerfectExtendedColors.current.mutedContent,
                     modifier = Modifier.size(40.dp),
                 )
                 Spacer(modifier = Modifier.height(10.dp))
@@ -326,7 +326,7 @@ internal fun PlaylistEntryRow(
 
     val rowBg = when {
         isDragged -> MaterialTheme.colorScheme.surfaceContainerHighest
-        isActive -> MaterialTheme.colorScheme.surfaceVariant
+        isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
         else -> Color.Transparent
     }
     val rowRootModifier = if (isDragged) {
@@ -378,7 +378,7 @@ internal fun PlaylistEntryRow(
                     Icon(
                         imageVector = Icons.Rounded.DragHandle,
                         contentDescription = "Reorder ${track.title}",
-                        tint = if (isDragged) MaterialTheme.colorScheme.primary else TextMuted,
+                        tint = if (isDragged) MaterialTheme.colorScheme.primary else LocalBitPerfectExtendedColors.current.mutedContent,
                         modifier = Modifier.size(22.dp),
                     )
                 }
@@ -418,7 +418,7 @@ internal fun PlaylistEntryRow(
                             Text(
                                 text = track.durationLabel,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = TextMuted,
+                                color = LocalBitPerfectExtendedColors.current.mutedContent,
                                 maxLines = 1,
                                 softWrap = false,
                             )
@@ -436,7 +436,7 @@ internal fun PlaylistEntryRow(
                     Text(
                         text = track.formatBadge,
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextMuted,
+                        color = LocalBitPerfectExtendedColors.current.mutedContent,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -465,7 +465,7 @@ internal fun PlaylistEntryRow(
                     Icon(
                         imageVector = Icons.Filled.MoreVert,
                         contentDescription = "More actions for ${track.title}",
-                        tint = TextMuted,
+                        tint = LocalBitPerfectExtendedColors.current.mutedContent,
                         modifier = Modifier.size(20.dp),
                     )
                 }

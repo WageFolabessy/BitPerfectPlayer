@@ -75,6 +75,9 @@ fun BitPerfectAppRoot(viewModel: MainViewModel, visualAssets: MainUiVisualAssets
 private fun BitPerfectAppRootContent(viewModel: MainViewModel, visualAssets: MainUiVisualAssets, startupHomepage: DefaultHomepage) {
     val navController = rememberNavController()
     val rootPagerNavigator = rememberRootPagerNavigator()
+    LaunchedEffect(rootPagerNavigator.isNowPlayingPageForeground) {
+        viewModel.dynamicTheme.setNowPlayingVisible(rootPagerNavigator.isNowPlayingPageForeground)
+    }
     val libraryState by viewModel.libraryState.collectAsStateWithLifecycle()
     val librarySearchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val playlistsState by viewModel.playlistsState.collectAsStateWithLifecycle()
@@ -286,6 +289,7 @@ internal fun BitPerfectStartupNavHost(
         val onContentShell = isMainShellActive && pagerState.currentPage == RootPagerPolicy.PAGE_CONTENT
         rootPagerNavigator.isLibraryPageForeground = onContentShell && selectedTopLevelPage == RootPagerPolicy.TOP_LEVEL_PAGE_LIBRARY
         rootPagerNavigator.isPlaylistsPageForeground = onContentShell && selectedTopLevelPage == RootPagerPolicy.TOP_LEVEL_PAGE_PLAYLISTS
+        rootPagerNavigator.isNowPlayingPageForeground = isMainShellActive && pagerState.currentPage == RootPagerPolicy.PAGE_NOW_PLAYING
     }
 
     DisposableEffect(rootPagerNavigator, navController, pagerState, coroutineScope, hasNowPlayingPage) {

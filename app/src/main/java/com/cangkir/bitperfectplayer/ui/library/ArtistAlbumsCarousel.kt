@@ -40,12 +40,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cangkir.bitperfectplayer.library.AlbumArtworkLoader
 import com.cangkir.bitperfectplayer.library.ArtistAlbumItem
+import com.cangkir.bitperfectplayer.library.EmbeddedArtworkSlot
 import com.cangkir.bitperfectplayer.ui.InlineSortTriggerButton
 import com.cangkir.bitperfectplayer.ui.TrackArtworkThumbnail
 import com.cangkir.bitperfectplayer.ui.theme.CoverThemeColorCache
 import com.cangkir.bitperfectplayer.ui.theme.CoverThemeLookup
+import com.cangkir.bitperfectplayer.ui.theme.DynamicThemeIntensity
 import com.cangkir.bitperfectplayer.ui.theme.DynamicThemeTokens
-import com.cangkir.bitperfectplayer.ui.theme.TextMuted
+import com.cangkir.bitperfectplayer.ui.theme.LocalBitPerfectExtendedColors
 
 @Composable
 internal fun ArtistAlbumsSection(
@@ -54,6 +56,7 @@ internal fun ArtistAlbumsSection(
     dynamicCoverThemeEnabled: Boolean,
     coverThemeColorCache: CoverThemeColorCache?,
     onOpenAlbum: (ArtistAlbumItem) -> Unit,
+    dynamicThemeIntensity: DynamicThemeIntensity = DynamicThemeIntensity.VIBRANT,
 ) {
     Column(
         modifier = Modifier
@@ -81,6 +84,7 @@ internal fun ArtistAlbumsSection(
                     album = album,
                     albumArtworkLoader = albumArtworkLoader,
                     dynamicCoverThemeEnabled = dynamicCoverThemeEnabled,
+                    dynamicThemeIntensity = dynamicThemeIntensity,
                     coverThemeColorCache = coverThemeColorCache,
                     onClick = { onOpenAlbum(album) },
                 )
@@ -94,22 +98,23 @@ private fun ArtistAlbumCard(
     album: ArtistAlbumItem,
     albumArtworkLoader: AlbumArtworkLoader,
     dynamicCoverThemeEnabled: Boolean,
+    dynamicThemeIntensity: DynamicThemeIntensity,
     coverThemeColorCache: CoverThemeColorCache?,
     onClick: () -> Unit,
 ) {
     val repTrack = album.representativeTrack
-    var albumTokens by remember(dynamicCoverThemeEnabled, repTrack?.uriString) {
+    var albumTokens by remember(dynamicCoverThemeEnabled, dynamicThemeIntensity, repTrack?.uriString) {
         val peeked = if (dynamicCoverThemeEnabled && repTrack != null && coverThemeColorCache != null) {
-            (coverThemeColorCache.peekCached(repTrack) as? CoverThemeLookup.Resolved)?.tokens
+            (coverThemeColorCache.peekCached(repTrack, intensity = dynamicThemeIntensity) as? CoverThemeLookup.Resolved)?.tokens
         } else {
             null
         }
         mutableStateOf<DynamicThemeTokens?>(peeked)
     }
 
-    LaunchedEffect(dynamicCoverThemeEnabled, repTrack?.uriString) {
+    LaunchedEffect(dynamicCoverThemeEnabled, dynamicThemeIntensity, repTrack?.uriString) {
         albumTokens = if (dynamicCoverThemeEnabled && repTrack != null && coverThemeColorCache != null) {
-            coverThemeColorCache.resolveTokens(repTrack)
+            coverThemeColorCache.resolveTokens(repTrack, EmbeddedArtworkSlot.FRONT_COVER, dynamicThemeIntensity)
         } else {
             null
         }
@@ -227,7 +232,7 @@ internal fun ArtistTracksSectionHeader(
                 Text(
                     text = "$trackCount",
                     style = MaterialTheme.typography.labelMedium,
-                    color = TextMuted,
+                    color = LocalBitPerfectExtendedColors.current.mutedContent,
                 )
             }
             if (onEnterSelectionMode != null) {

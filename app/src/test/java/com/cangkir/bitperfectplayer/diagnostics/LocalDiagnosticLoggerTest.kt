@@ -150,8 +150,8 @@ class LocalDiagnosticLoggerTest {
             DiagnosticLogExporter.resolveFileProviderAuthority("com.cangkir.bitperfectplayer.debug"),
         )
         assertEquals("com.cangkir.bitperfectplayer.debug", BuildConfig.APPLICATION_ID)
-        assertEquals("1.4-dev", BuildConfig.VERSION_NAME)
-        assertEquals(5, BuildConfig.VERSION_CODE)
+        assertEquals("1.5-dev", BuildConfig.VERSION_NAME)
+        assertEquals(6, BuildConfig.VERSION_CODE)
         assertEquals("com.cangkir.bitperfectplayer.debug", context.packageName)
         assertEquals(
             "BitPerfect Dev",

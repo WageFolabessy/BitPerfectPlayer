@@ -49,7 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cangkir.bitperfectplayer.ui.InlineSortTriggerButton
 import com.cangkir.bitperfectplayer.ui.LibraryTab
-import com.cangkir.bitperfectplayer.ui.theme.TextMuted
+import com.cangkir.bitperfectplayer.ui.theme.LocalBitPerfectExtendedColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -198,7 +198,7 @@ internal fun SubtleListSortHeaderRow(
         Text(
             text = countLabel,
             style = MaterialTheme.typography.labelMedium,
-            color = TextMuted,
+            color = LocalBitPerfectExtendedColors.current.mutedContent,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
@@ -310,7 +310,7 @@ internal fun CompactSearchBarRow(
                             Text(
                                 text = "Search tracks, artists, albums",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = TextMuted,
+                                color = LocalBitPerfectExtendedColors.current.mutedContent,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
@@ -365,7 +365,7 @@ internal fun CompactSearchBarRow(
             Text(
                 text = countLabel,
                 style = MaterialTheme.typography.labelMedium,
-                color = TextMuted,
+                color = LocalBitPerfectExtendedColors.current.mutedContent,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,

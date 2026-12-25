@@ -84,7 +84,7 @@ import com.cangkir.bitperfectplayer.ui.theme.AmberIndicated
 import com.cangkir.bitperfectplayer.ui.theme.AmbientNowPlayingGlow
 import com.cangkir.bitperfectplayer.ui.theme.CoverThemeColorCache
 import com.cangkir.bitperfectplayer.ui.theme.EmeraldSafe
-import com.cangkir.bitperfectplayer.ui.theme.TextMuted
+import com.cangkir.bitperfectplayer.ui.theme.LocalBitPerfectExtendedColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
@@ -325,7 +325,12 @@ fun NowPlayingScreen(
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Icon(Icons.Filled.MusicNote, contentDescription = null, tint = TextMuted, modifier = Modifier.size(48.dp))
+                    Icon(
+                        Icons.Filled.MusicNote,
+                        contentDescription = null,
+                        tint = LocalBitPerfectExtendedColors.current.mutedContent,
+                        modifier = Modifier.size(48.dp),
+                    )
                     Spacer(modifier = Modifier.height(12.dp))
                     Text("No track selected", style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(6.dp))
@@ -729,10 +734,11 @@ private fun NowPlayingTrackControlsSection(
             textAlign = TextAlign.Center,
         )
         Spacer(modifier = Modifier.height(if (compactVerticalSpacing) 4.dp else 6.dp))
+        val extendedColors = LocalBitPerfectExtendedColors.current
         Text(
             text = formatSpecText,
             style = MaterialTheme.typography.labelSmall,
-            color = TextMuted,
+            color = if (extendedColors.isDynamicActive) MaterialTheme.colorScheme.secondary else extendedColors.mutedContent,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,

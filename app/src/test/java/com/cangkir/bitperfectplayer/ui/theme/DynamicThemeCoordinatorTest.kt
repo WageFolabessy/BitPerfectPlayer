@@ -325,4 +325,82 @@ class DynamicThemeCoordinatorTest {
             assertEquals(1, resolver.requestedCalls.size)
         }
     }
+
+    @Test
+    fun contextualMonochromeActiveNull_isolatesDetailFromChromaticPlaybackAndInactiveRestoresIt() = runTest {
+        withCoordinatorScope { scope ->
+            val resolver = RecordingMultiSlotResolver(
+                mapOf((trackA.uriString to EmbeddedArtworkSlot.FRONT_COVER) to bluePalette),
+            )
+            val coordinator = DynamicThemeCoordinator(
+                scope = scope,
+                coverThemeResolver = resolver,
+                dynamicThemeEnabled = MutableStateFlow(true),
+                activeTrackFlow = MutableStateFlow<PlaybackTrack?>(trackA),
+                artworkStyleFlow = MutableStateFlow(NowPlayingArtworkStyle.SQUARE_COVER),
+            )
+            advanceUntilIdle()
+
+            val playbackTokens = coordinator.globalDynamicThemeTokens.value
+            assertNotNull(playbackTokens)
+
+            // Active(null) on a monochrome Album/Artist/Playlist Detail MUST force Monochrome Studio (null),
+            // never leaking the chromatic playing track.
+            coordinator.updateContextualDynamicTheme("library_album", ContextualDynamicThemeState.Active(null))
+            advanceUntilIdle()
+            assertNull(coordinator.globalDynamicThemeTokens.value)
+
+            // Leaving the detail (Inactive) restores the active playback track's theme.
+            coordinator.updateContextualDynamicTheme("library_album", ContextualDynamicThemeState.Inactive)
+            advanceUntilIdle()
+            assertEquals(playbackTokens, coordinator.globalDynamicThemeTokens.value)
+        }
+    }
+
+    @Test
+    fun nowPlayingVisibility_switchesNonNowPlayingChromeToFrontCoverAndRestoresDisplayedSlotWhenVisible() = runTest {
+        withCoordinatorScope { scope ->
+            val resolver = RecordingMultiSlotResolver(
+                mapOf(
+                    (trackA.uriString to EmbeddedArtworkSlot.DISC) to goldPalette,
+                    (trackA.uriString to EmbeddedArtworkSlot.FRONT_COVER) to bluePalette,
+                    (trackA.uriString to EmbeddedArtworkSlot.BACK_COVER) to crimsonPalette,
+                ),
+            )
+            val style = MutableStateFlow(NowPlayingArtworkStyle.VINYL_DISC)
+            val coordinator = DynamicThemeCoordinator(
+                scope = scope,
+                coverThemeResolver = resolver,
+                dynamicThemeEnabled = MutableStateFlow(true),
+                activeTrackFlow = MutableStateFlow<PlaybackTrack?>(trackA),
+                artworkStyleFlow = style,
+            )
+            advanceUntilIdle()
+            assertEquals(goldPalette, coordinator.activeTrackPalette.value)
+
+            // Browsing Library/Playlists/Settings in VINYL_DISC mode uses FRONT_COVER (matching MiniPlayerBar).
+            coordinator.setNowPlayingVisible(false)
+            advanceUntilIdle()
+            assertEquals(bluePalette, coordinator.activeTrackPalette.value)
+
+            // Returning to Now Playing restores chromatic DISC palette.
+            coordinator.setNowPlayingVisible(true)
+            advanceUntilIdle()
+            assertEquals(goldPalette, coordinator.activeTrackPalette.value)
+
+            // Same behavior for flipped SQUARE_COVER back face when leaving & re-entering Now Playing.
+            style.value = NowPlayingArtworkStyle.SQUARE_COVER
+            coordinator.setNowPlayingBackCoverVisible(true)
+            advanceUntilIdle()
+            assertEquals(crimsonPalette, coordinator.activeTrackPalette.value)
+
+            coordinator.setNowPlayingVisible(false)
+            advanceUntilIdle()
+            assertEquals(bluePalette, coordinator.activeTrackPalette.value)
+
+            coordinator.setNowPlayingVisible(true)
+            advanceUntilIdle()
+            assertEquals(crimsonPalette, coordinator.activeTrackPalette.value)
+        }
+    }
 }

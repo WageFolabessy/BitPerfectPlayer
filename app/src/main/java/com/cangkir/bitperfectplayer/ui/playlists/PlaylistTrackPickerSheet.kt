@@ -64,7 +64,7 @@ import com.cangkir.bitperfectplayer.library.ResolvedPlaylist
 import com.cangkir.bitperfectplayer.library.TrackSelectionPolicy
 import com.cangkir.bitperfectplayer.ui.LibraryAndLyricsCoordinator
 import com.cangkir.bitperfectplayer.ui.TrackArtworkThumbnail
-import com.cangkir.bitperfectplayer.ui.theme.TextMuted
+import com.cangkir.bitperfectplayer.ui.theme.LocalBitPerfectExtendedColors
 
 /**
  * Full-height modal track picker allowing users to search local tracks, pick individual songs or
@@ -178,7 +178,7 @@ internal fun PlaylistTrackPickerSheet(
                             Text(
                                 text = "Search tracks, artists, albums",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = TextMuted,
+                                color = LocalBitPerfectExtendedColors.current.mutedContent,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
@@ -412,7 +412,7 @@ private fun PickerTrackRow(
             Text(
                 text = track.formatBadge,
                 style = MaterialTheme.typography.labelSmall,
-                color = TextMuted,
+                color = LocalBitPerfectExtendedColors.current.mutedContent,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -430,7 +430,7 @@ private fun PickerTrackRow(
             Text(
                 text = track.durationLabel,
                 style = MaterialTheme.typography.labelSmall,
-                color = TextMuted,
+                color = LocalBitPerfectExtendedColors.current.mutedContent,
                 maxLines = 1,
                 softWrap = false,
             )

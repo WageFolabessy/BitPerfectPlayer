@@ -220,8 +220,8 @@ fun DetailActionHeaderRow(
             enabled = hasTracks,
             shape = RoundedCornerShape(24.dp),
             colors = ButtonDefaults.filledTonalButtonColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                contentColor = MaterialTheme.colorScheme.onSurface,
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
             ),
             modifier = Modifier
                 .weight(1f)
@@ -446,7 +446,7 @@ private fun MiniPlayerProgressBar(
             .fillMaxWidth()
             .height(2.dp),
         color = MaterialTheme.colorScheme.primary,
-        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+        trackColor = MaterialTheme.colorScheme.secondaryContainer,
     )
 }
 

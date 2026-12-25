@@ -18,7 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.cangkir.bitperfectplayer.ui.theme.TextMuted
+import com.cangkir.bitperfectplayer.ui.theme.LocalBitPerfectExtendedColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -69,7 +69,7 @@ internal fun LibrarySelectionTopAppBar(
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
                     contentDescription = "Add selected tracks to playlist",
-                    tint = if (selectedCount > 0) MaterialTheme.colorScheme.primary else TextMuted,
+                    tint = if (selectedCount > 0) MaterialTheme.colorScheme.primary else LocalBitPerfectExtendedColors.current.mutedContent,
                 )
             }
         },
