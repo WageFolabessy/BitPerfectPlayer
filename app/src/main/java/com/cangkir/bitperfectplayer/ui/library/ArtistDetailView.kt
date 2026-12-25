@@ -41,6 +41,7 @@ import com.cangkir.bitperfectplayer.library.LibraryGroup
 import com.cangkir.bitperfectplayer.library.TrackSelectionPolicy
 import com.cangkir.bitperfectplayer.library.TrackSortSpec
 import com.cangkir.bitperfectplayer.ui.theme.BitPerfectPlayerTheme
+import com.cangkir.bitperfectplayer.ui.theme.ContextualDynamicThemeState
 import com.cangkir.bitperfectplayer.ui.theme.CoverThemeColorCache
 import com.cangkir.bitperfectplayer.ui.theme.CoverThemeLookup
 import com.cangkir.bitperfectplayer.ui.theme.DynamicThemeIntensity
@@ -87,6 +88,7 @@ internal fun ArtistDetailView(
     onResetCustomArtistPhoto: (String) -> Unit,
     isForegroundPage: Boolean = true,
     onContextualDynamicThemeChanged: ((DynamicThemeTokens?) -> Unit)? = null,
+    onContextualDynamicThemeStateChanged: ((ContextualDynamicThemeState) -> Unit)? = null,
     dynamicThemeIntensity: DynamicThemeIntensity = DynamicThemeIntensity.VIBRANT,
     isSelectionMode: Boolean = false,
     selectedTrackUris: Set<String> = emptySet(),
@@ -162,6 +164,7 @@ internal fun ArtistDetailView(
         isHeroResolved = resolvedHero.isResolved,
         coverThemeColorCache = coverThemeColorCache,
         onContextualDynamicThemeChanged = onContextualDynamicThemeChanged,
+        onContextualDynamicThemeStateChanged = onContextualDynamicThemeStateChanged,
     ) {
         val listState = rememberLazyListState()
         var previousResetKey by remember { mutableStateOf(scrollResetKey) }
@@ -240,6 +243,7 @@ internal fun ArtistDetailView(
                             albums = artistDetail.albums,
                             albumArtworkLoader = albumArtworkLoader,
                             dynamicCoverThemeEnabled = dynamicCoverThemeEnabled,
+                            dynamicThemeIntensity = dynamicThemeIntensity,
                             coverThemeColorCache = coverThemeColorCache,
                             onOpenAlbum = onOpenAlbum,
                         )
@@ -315,10 +319,12 @@ private fun ArtistDetailDynamicThemeWrapper(
     isHeroResolved: Boolean,
     coverThemeColorCache: CoverThemeColorCache?,
     onContextualDynamicThemeChanged: ((DynamicThemeTokens?) -> Unit)? = null,
+    onContextualDynamicThemeStateChanged: ((ContextualDynamicThemeState) -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val parentTokens = LocalActiveDynamicTokens.current
     val latestOnThemeChanged by rememberUpdatedState(onContextualDynamicThemeChanged)
+    val latestOnThemeStateChanged by rememberUpdatedState(onContextualDynamicThemeStateChanged)
     var lookup by remember(themeCacheKey, heroSlot, fallbackAlbumCandidates, dynamicThemeIntensity) {
         val initialLookup = if (themeCacheKey != null && coverThemeColorCache != null) {
             val direct = coverThemeColorCache.peekCachedByKey(
@@ -373,6 +379,26 @@ private fun ArtistDetailDynamicThemeWrapper(
             CoverThemeLookup.Pending -> parentTokens
             is CoverThemeLookup.Resolved -> cur.tokens
         }
+    }
+
+    if (onContextualDynamicThemeStateChanged != null) {
+        LaunchedEffect(enabled, isForegroundPage, coverThemeColorCache, themeCacheKey, isHeroResolved, lookup) {
+            val currentLookup = lookup
+            val nextState = when {
+                !enabled || !isForegroundPage || coverThemeColorCache == null -> ContextualDynamicThemeState.Inactive
+                themeCacheKey == null -> {
+                    if (isHeroResolved) ContextualDynamicThemeState.Active(null) else ContextualDynamicThemeState.Inactive
+                }
+                currentLookup is CoverThemeLookup.Resolved -> ContextualDynamicThemeState.Active(currentLookup.tokens)
+                else -> ContextualDynamicThemeState.Inactive
+            }
+            latestOnThemeStateChanged?.invoke(nextState)
+        }
+        DisposableEffect(Unit) {
+            onDispose { latestOnThemeStateChanged?.invoke(ContextualDynamicThemeState.Inactive) }
+        }
+        content()
+        return
     }
 
     if (onContextualDynamicThemeChanged != null) {

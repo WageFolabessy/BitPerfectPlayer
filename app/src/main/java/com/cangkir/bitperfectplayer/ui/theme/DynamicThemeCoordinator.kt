@@ -18,6 +18,16 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
+ * Explicit contextual Dynamic Theme state distinguishing an inactive detail screen (fall back to
+ * the active playback track) from an active monochrome/coverless detail screen (force Monochrome
+ * Studio instead of leaking the currently playing track's colors).
+ */
+sealed interface ContextualDynamicThemeState {
+    data class Active(val tokens: DynamicThemeTokens?) : ContextualDynamicThemeState
+    data object Inactive : ContextualDynamicThemeState
+}
+
+/**
  * Lazy slot-resolution plan pairing the actively displayed artwork slot with an optional
  * monochrome-borrow fallback slot (never eagerly loading unused slots).
  */
@@ -42,7 +52,16 @@ object DynamicThemeSlotPolicy {
      *   lazily borrowing `FRONT_COVER` if absent or monochrome.
      * - [NowPlayingArtworkStyle.SQUARE_COVER] default front face: `FRONT_COVER` only.
      */
-    fun resolveNowPlayingSlotPlan(artworkStyle: NowPlayingArtworkStyle, isBackCoverVisible: Boolean): ArtworkSlotResolutionPlan =
+    fun resolveNowPlayingSlotPlan(
+        artworkStyle: NowPlayingArtworkStyle,
+        isBackCoverVisible: Boolean,
+        isNowPlayingVisible: Boolean = true,
+    ): ArtworkSlotResolutionPlan = if (!isNowPlayingVisible) {
+        ArtworkSlotResolutionPlan(
+            primarySlot = EmbeddedArtworkSlot.FRONT_COVER,
+            fallbackSlot = null,
+        )
+    } else {
         when (artworkStyle) {
             NowPlayingArtworkStyle.VINYL_DISC -> ArtworkSlotResolutionPlan(
                 primarySlot = EmbeddedArtworkSlot.DISC,
@@ -60,6 +79,7 @@ object DynamicThemeSlotPolicy {
                 )
             }
         }
+    }
 
     /**
      * Resolves the active track's perceptual [ArtworkColorPalette] lazily according to
@@ -71,9 +91,10 @@ object DynamicThemeSlotPolicy {
         artworkStyle: NowPlayingArtworkStyle,
         isBackCoverVisible: Boolean,
         loadSlotPalette: suspend (PlaybackTrack, EmbeddedArtworkSlot) -> ArtworkColorPalette?,
+        isNowPlayingVisible: Boolean = true,
     ): ArtworkColorPalette? {
         if (track == null) return null
-        val plan = resolveNowPlayingSlotPlan(artworkStyle, isBackCoverVisible)
+        val plan = resolveNowPlayingSlotPlan(artworkStyle, isBackCoverVisible, isNowPlayingVisible)
         val primary = loadSlotPalette(track, plan.primarySlot)
         if (primary != null && !primary.isMonochrome) return primary
 
@@ -139,6 +160,7 @@ class DynamicThemeCoordinator(
         val track: PlaybackTrack?,
         val artworkStyle: NowPlayingArtworkStyle,
         val isBackCoverVisible: Boolean,
+        val isNowPlayingVisible: Boolean,
         val requestIdentityKey: String,
     )
 
@@ -147,6 +169,9 @@ class DynamicThemeCoordinator(
 
     // Keyed by track URI so track skips immediately reset back-cover visibility without a race window.
     private val backCoverVisibleTrackUriState = MutableStateFlow<String?>(null)
+
+    // Default true preserves standalone unit tests; AppNav updates live foreground visibility.
+    private val isNowPlayingVisibleState = MutableStateFlow(true)
 
     val isNowPlayingBackCoverVisible: StateFlow<Boolean> = combine(
         activeTrackFlow,
@@ -165,7 +190,9 @@ class DynamicThemeCoordinator(
 
     // Fallback token slot used strictly when a legacy CoverThemeResolver does not expose multi-slot palettes.
     private val legacyPlaybackTokensState = MutableStateFlow<DynamicThemeTokens?>(null)
-    private val contextualDynamicThemeBySourceState = MutableStateFlow<Map<String, DynamicThemeTokens>>(emptyMap())
+
+    // Key present with null value forces Monochrome Studio for active monochrome/coverless details.
+    private val contextualDynamicThemeBySourceState = MutableStateFlow<Map<String, DynamicThemeTokens?>>(emptyMap())
 
     val activeSpectrumTriad: StateFlow<IntArray> = activeTrackPaletteState
         .map { palette -> DynamicThemeSlotPolicy.toSpectrumTriad(palette) }
@@ -184,10 +211,10 @@ class DynamicThemeCoordinator(
     ) { enabled, currentIntensity, palette, legacyTokens, contextualMap ->
         if (!enabled) {
             null
+        } else if (contextualMap.isNotEmpty()) {
+            contextualMap.entries.last().value
         } else {
-            contextualMap.values.lastOrNull()
-                ?: DynamicThemeSlotPolicy.toDynamicTokens(palette, currentIntensity)
-                ?: legacyTokens
+            DynamicThemeSlotPolicy.toDynamicTokens(palette, currentIntensity) ?: legacyTokens
         }
     }.stateIn(
         scope = scope,
@@ -219,10 +246,25 @@ class DynamicThemeCoordinator(
         backCoverVisibleTrackUriState.value = if (visible) trackUri else null
     }
 
+    /** Records whether Now Playing is the visible foreground page so browsing chrome always matches FRONT_COVER. */
+    fun setNowPlayingVisible(visible: Boolean) {
+        isNowPlayingVisibleState.value = visible
+    }
+
     /** Applies or clears a contextual detail screen dynamic theme override (e.g. Album/Artist/Playlist Detail). */
     fun setContextualDynamicTheme(sourceKey: String, tokens: DynamicThemeTokens?) {
         contextualDynamicThemeBySourceState.update { current ->
             if (tokens == null) current - sourceKey else current + (sourceKey to tokens)
+        }
+    }
+
+    /** Applies an explicit [ContextualDynamicThemeState] so monochrome details stay isolated from playback art. */
+    fun updateContextualDynamicTheme(sourceKey: String, state: ContextualDynamicThemeState) {
+        contextualDynamicThemeBySourceState.update { current ->
+            when (state) {
+                ContextualDynamicThemeState.Inactive -> current - sourceKey
+                is ContextualDynamicThemeState.Active -> current + (sourceKey to state.tokens)
+            }
         }
     }
 
@@ -233,21 +275,23 @@ class DynamicThemeCoordinator(
                 activeTrackFlow,
                 artworkStyleFlow,
                 backCoverVisibleTrackUriState,
-            ) { enabled, track, style, visibleBackUri ->
+                isNowPlayingVisibleState,
+            ) { enabled, track, style, visibleBackUri, isNowPlayingVisible ->
                 val isBackVisible = style == NowPlayingArtworkStyle.SQUARE_COVER &&
                     track != null &&
                     visibleBackUri == track.uriString
-                val identityKey = buildRequestIdentityKey(track, style, isBackVisible)
+                val identityKey = buildRequestIdentityKey(track, style, isBackVisible, isNowPlayingVisible)
                 PlaybackThemeRequest(
                     enabled = enabled,
                     track = track,
                     artworkStyle = style,
                     isBackCoverVisible = isBackVisible,
+                    isNowPlayingVisible = isNowPlayingVisible,
                     requestIdentityKey = identityKey,
                 )
             }
                 .distinctUntilChangedBy { req ->
-                    Triple(req.enabled, req.artworkStyle, req.isBackCoverVisible) to req.requestIdentityKey
+                    listOf(req.enabled, req.artworkStyle, req.isBackCoverVisible, req.isNowPlayingVisible, req.requestIdentityKey)
                 }
                 .collectLatest { req ->
                     resolvePlaybackRequest(req)
@@ -269,6 +313,7 @@ class DynamicThemeCoordinator(
                 artworkStyle = req.artworkStyle,
                 isBackCoverVisible = req.isBackCoverVisible,
                 loadSlotPalette = { t, slot -> coverThemeResolver.resolvePalette(t, slot) },
+                isNowPlayingVisible = req.isNowPlayingVisible,
             )
         } else {
             activeTrackPaletteState.value = null
@@ -276,9 +321,14 @@ class DynamicThemeCoordinator(
         }
     }
 
-    private fun buildRequestIdentityKey(track: PlaybackTrack?, style: NowPlayingArtworkStyle, isBackCoverVisible: Boolean): String {
+    private fun buildRequestIdentityKey(
+        track: PlaybackTrack?,
+        style: NowPlayingArtworkStyle,
+        isBackCoverVisible: Boolean,
+        isNowPlayingVisible: Boolean,
+    ): String {
         if (track == null) return ""
-        val plan = DynamicThemeSlotPolicy.resolveNowPlayingSlotPlan(style, isBackCoverVisible)
+        val plan = DynamicThemeSlotPolicy.resolveNowPlayingSlotPlan(style, isBackCoverVisible, isNowPlayingVisible)
         val primaryKey = coverThemeResolver.cacheKeyFor(track, plan.primarySlot)
         val fallbackKey = plan.fallbackSlot?.let { coverThemeResolver.cacheKeyFor(track, it) }.orEmpty()
         return "$primaryKey|$fallbackKey"

@@ -60,6 +60,7 @@ import com.cangkir.bitperfectplayer.ui.LibraryTab
 import com.cangkir.bitperfectplayer.ui.TrackSortBottomSheet
 import com.cangkir.bitperfectplayer.ui.theme.AmberIndicated
 import com.cangkir.bitperfectplayer.ui.theme.BitPerfectPlayerTheme
+import com.cangkir.bitperfectplayer.ui.theme.ContextualDynamicThemeState
 import com.cangkir.bitperfectplayer.ui.theme.CoverThemeColorCache
 import com.cangkir.bitperfectplayer.ui.theme.CoverThemeLookup
 import com.cangkir.bitperfectplayer.ui.theme.DynamicThemeTokens
@@ -104,6 +105,7 @@ fun LibraryScreen(
     onToggleFavoriteFromFavorites: ((PlaybackTrack) -> Unit)? = null,
     onDetailViewOpenChanged: (Boolean) -> Unit = {},
     onContextualDynamicThemeChanged: ((DynamicThemeTokens?) -> Unit)? = null,
+    onContextualDynamicThemeStateChanged: ((String, ContextualDynamicThemeState) -> Unit)? = null,
     isForegroundPage: Boolean = true,
     externalSearchQuery: String? = null,
     onExternalSearchQueryChange: ((String) -> Unit)? = null,
@@ -399,6 +401,9 @@ fun LibraryScreen(
         candidates = albumThemeCandidates,
         coverThemeColorCache = coverThemeColorCache,
         onContextualDynamicThemeChanged = onContextualDynamicThemeChanged,
+        onContextualDynamicThemeStateChanged = onContextualDynamicThemeStateChanged?.let { cb ->
+            { state -> cb("library_album", state) }
+        },
     ) {
         activeTrackSortSheet?.let { scope ->
             TrackSortBottomSheet(
@@ -454,6 +459,9 @@ fun LibraryScreen(
                 onResetCustomArtistPhoto = onResetCustomArtistPhoto,
                 isForegroundPage = isForegroundPage,
                 onContextualDynamicThemeChanged = onContextualDynamicThemeChanged,
+                onContextualDynamicThemeStateChanged = onContextualDynamicThemeStateChanged?.let { cb ->
+                    { state -> cb("library_artist", state) }
+                },
                 isSelectionMode = isSelectionMode,
                 selectedTrackUris = selectedTrackUris,
                 onEnterSelectionMode = enterSelectionMode,
@@ -872,10 +880,12 @@ private fun AlbumDetailDynamicThemeWrapper(
     candidates: List<PlaybackTrack>,
     coverThemeColorCache: CoverThemeColorCache?,
     onContextualDynamicThemeChanged: ((DynamicThemeTokens?) -> Unit)? = null,
+    onContextualDynamicThemeStateChanged: ((ContextualDynamicThemeState) -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val parentTokens = LocalActiveDynamicTokens.current
     val latestOnThemeChanged by rememberUpdatedState(onContextualDynamicThemeChanged)
+    val latestOnThemeStateChanged by rememberUpdatedState(onContextualDynamicThemeStateChanged)
     val cacheKeys = remember(candidates, coverThemeColorCache) {
         if (coverThemeColorCache == null) emptyList() else candidates.map { coverThemeColorCache.cacheKeyFor(it) }
     }
@@ -900,7 +910,7 @@ private fun AlbumDetailDynamicThemeWrapper(
         mutableStateOf(peeked)
     }
 
-    val activeCache = coverThemeColorCache?.takeIf { enabled && candidates.isNotEmpty() }
+    val activeCache = coverThemeColorCache?.takeIf { enabled && isForegroundPage && candidates.isNotEmpty() }
     LaunchedEffect(activeCache, dynamicThemeIntensity, isForegroundPage, cacheKeys) {
         if (activeCache != null && resolvedPair is CoverThemeLookup.Pending) {
             resolvedPair = CoverThemeLookup.Resolved(
@@ -919,6 +929,24 @@ private fun AlbumDetailDynamicThemeWrapper(
             CoverThemeLookup.Pending -> parentTokens
             is CoverThemeLookup.Resolved -> cur.tokens
         }
+    }
+
+    if (onContextualDynamicThemeStateChanged != null) {
+        LaunchedEffect(manageHostContextualTheme, isForegroundPage, enabled, resolvedPair) {
+            if (!manageHostContextualTheme || !isForegroundPage || !enabled) {
+                latestOnThemeStateChanged?.invoke(ContextualDynamicThemeState.Inactive)
+            } else {
+                when (val cur = resolvedPair) {
+                    CoverThemeLookup.Pending -> latestOnThemeStateChanged?.invoke(ContextualDynamicThemeState.Inactive)
+                    is CoverThemeLookup.Resolved -> latestOnThemeStateChanged?.invoke(ContextualDynamicThemeState.Active(cur.tokens))
+                }
+            }
+        }
+        DisposableEffect(Unit) {
+            onDispose { latestOnThemeStateChanged?.invoke(ContextualDynamicThemeState.Inactive) }
+        }
+        content()
+        return
     }
 
     if (onContextualDynamicThemeChanged != null) {

@@ -35,7 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cangkir.bitperfectplayer.audio.SleepTimerPreset
 import com.cangkir.bitperfectplayer.audio.SleepTimerState
-import com.cangkir.bitperfectplayer.ui.theme.TextMuted
+import com.cangkir.bitperfectplayer.ui.theme.LocalBitPerfectExtendedColors
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -51,7 +51,7 @@ fun SleepTimerTopBarButton(sleepTimerStateFlow: StateFlow<SleepTimerState>, onCl
                 .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                 .clickable(onClick = onClick),
             shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.primary,
+            color = MaterialTheme.colorScheme.secondary,
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -60,14 +60,14 @@ fun SleepTimerTopBarButton(sleepTimerStateFlow: StateFlow<SleepTimerState>, onCl
                 Icon(
                     imageVector = Icons.Filled.Bedtime,
                     contentDescription = "Sleep timer active: ${timerState.compactBadgeLabel}",
-                    tint = MaterialTheme.colorScheme.onPrimary,
+                    tint = MaterialTheme.colorScheme.onSecondary,
                     modifier = Modifier.size(16.dp),
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
                     text = timerState.compactBadgeLabel,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onPrimary,
+                    color = MaterialTheme.colorScheme.onSecondary,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     softWrap = false,
@@ -103,7 +103,7 @@ fun SleepTimerSettingsValueLeaf(sleepTimerStateFlow: StateFlow<SleepTimerState>)
     Text(
         text = summary,
         style = MaterialTheme.typography.bodySmall,
-        color = if (timerState.isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        color = if (timerState.isActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 1,
         softWrap = false,
     )
@@ -150,7 +150,7 @@ fun SleepTimerBottomSheet(
                             timerState.compactBadgeLabel
                         },
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.colorScheme.secondary,
                         maxLines = 1,
                         softWrap = false,
                     )
@@ -206,7 +206,7 @@ fun SleepTimerBottomSheet(
                                 Text(
                                     text = "No fade",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = TextMuted,
+                                    color = LocalBitPerfectExtendedColors.current.mutedContent,
                                     maxLines = 1,
                                     softWrap = false,
                                 )

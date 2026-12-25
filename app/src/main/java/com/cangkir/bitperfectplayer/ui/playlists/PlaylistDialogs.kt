@@ -37,7 +37,7 @@ import androidx.compose.ui.unit.dp
 import com.cangkir.bitperfectplayer.audio.PlaybackTrack
 import com.cangkir.bitperfectplayer.library.PlaylistMembershipPolicy
 import com.cangkir.bitperfectplayer.library.ResolvedPlaylist
-import com.cangkir.bitperfectplayer.ui.theme.TextMuted
+import com.cangkir.bitperfectplayer.ui.theme.LocalBitPerfectExtendedColors
 
 @Composable
 internal fun PlaylistNameDialog(
@@ -238,7 +238,7 @@ fun AddToPlaylistDialog(
                                     Text(
                                         text = "${playlist.trackCount}",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = TextMuted,
+                                        color = LocalBitPerfectExtendedColors.current.mutedContent,
                                         maxLines = 1,
                                         softWrap = false,
                                     )

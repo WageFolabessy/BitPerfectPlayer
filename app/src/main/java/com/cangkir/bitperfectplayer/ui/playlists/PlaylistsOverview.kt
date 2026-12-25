@@ -62,7 +62,7 @@ import com.cangkir.bitperfectplayer.library.ResolvedPlaylist
 import com.cangkir.bitperfectplayer.ui.DetailActionHeaderRow
 import com.cangkir.bitperfectplayer.ui.TrackArtworkThumbnail
 import com.cangkir.bitperfectplayer.ui.theme.CoralWarning
-import com.cangkir.bitperfectplayer.ui.theme.TextMuted
+import com.cangkir.bitperfectplayer.ui.theme.LocalBitPerfectExtendedColors
 
 private const val MOST_PLAYED_PREVIEW_LIMIT = 5
 
@@ -117,7 +117,7 @@ internal fun PlaylistsOverviewList(
                     Text(
                         text = "${playlistsState.totalPlays} plays",
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextMuted,
+                        color = LocalBitPerfectExtendedColors.current.mutedContent,
                         maxLines = 1,
                         softWrap = false,
                         modifier = Modifier.padding(end = 8.dp),
@@ -138,7 +138,7 @@ internal fun PlaylistsOverviewList(
                         text = "No qualified plays yet. Songs played for at least 30s " +
                             "(or half duration for shorter tracks) are counted automatically.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = TextMuted,
+                        color = LocalBitPerfectExtendedColors.current.mutedContent,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                     )
                 }
@@ -205,7 +205,12 @@ internal fun PlaylistsOverviewList(
                     maxLines = 1,
                     softWrap = false,
                 )
-                Text("${playlistsState.playlists.size}", style = MaterialTheme.typography.labelSmall, color = TextMuted, maxLines = 1)
+                Text(
+                    "${playlistsState.playlists.size}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = LocalBitPerfectExtendedColors.current.mutedContent,
+                    maxLines = 1,
+                )
             }
         }
 
@@ -218,7 +223,7 @@ internal fun PlaylistsOverviewList(
                     Icon(
                         Icons.AutoMirrored.Filled.PlaylistPlay,
                         contentDescription = null,
-                        tint = TextMuted,
+                        tint = LocalBitPerfectExtendedColors.current.mutedContent,
                         modifier = Modifier.size(40.dp),
                     )
                     Spacer(modifier = Modifier.height(10.dp))
@@ -305,7 +310,7 @@ internal fun MostPlayedTrackRow(
         Text(
             text = "$rank",
             style = MaterialTheme.typography.labelSmall,
-            color = if (isActive) MaterialTheme.colorScheme.primary else TextMuted,
+            color = if (isActive) MaterialTheme.colorScheme.secondary else LocalBitPerfectExtendedColors.current.mutedContent,
             modifier = Modifier.width(22.dp),
             maxLines = 1,
             softWrap = false,
@@ -331,7 +336,7 @@ internal fun MostPlayedTrackRow(
                     Text(
                         text = track.durationLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextMuted,
+                        color = LocalBitPerfectExtendedColors.current.mutedContent,
                         maxLines = 1,
                         softWrap = false,
                     )
@@ -349,7 +354,7 @@ internal fun MostPlayedTrackRow(
             Text(
                 text = track.formatBadge,
                 style = MaterialTheme.typography.labelSmall,
-                color = TextMuted,
+                color = LocalBitPerfectExtendedColors.current.mutedContent,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -365,7 +370,7 @@ internal fun MostPlayedTrackRow(
                 Icon(
                     imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                     contentDescription = if (isFavorite) "Remove ${track.title} from favorites" else "Add ${track.title} to favorites",
-                    tint = if (isFavorite) MaterialTheme.colorScheme.primary else TextMuted,
+                    tint = if (isFavorite) MaterialTheme.colorScheme.primary else LocalBitPerfectExtendedColors.current.mutedContent,
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -385,7 +390,7 @@ internal fun MostPlayedTrackRow(
                     Icon(
                         imageVector = Icons.Filled.MoreVert,
                         contentDescription = "More actions for ${track.title}",
-                        tint = TextMuted,
+                        tint = LocalBitPerfectExtendedColors.current.mutedContent,
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -543,12 +548,21 @@ internal fun PlaylistSummaryRow(
             Icon(
                 imageVector = Icons.Filled.PlayArrow,
                 contentDescription = "Play ${playlist.name}",
-                tint = if (playlist.tracks.isNotEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else TextMuted.copy(alpha = 0.4f),
+                tint = if (playlist.tracks.isNotEmpty()) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    LocalBitPerfectExtendedColors.current.mutedContent.copy(alpha = 0.4f)
+                },
             )
         }
         Box {
             IconButton(onClick = { menuExpanded = true }, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
-                Icon(Icons.Filled.MoreVert, "Playlist options for ${playlist.name}", tint = TextMuted, modifier = Modifier.size(20.dp))
+                Icon(
+                    Icons.Filled.MoreVert,
+                    "Playlist options for ${playlist.name}",
+                    tint = LocalBitPerfectExtendedColors.current.mutedContent,
+                    modifier = Modifier.size(20.dp),
+                )
             }
             if (menuExpanded) {
                 DropdownMenu(expanded = true, onDismissRequest = { menuExpanded = false }) {

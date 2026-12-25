@@ -37,6 +37,7 @@ import com.cangkir.bitperfectplayer.ui.nowplaying.NowPlayingScreen
 import com.cangkir.bitperfectplayer.ui.settings.SettingsScreen
 import com.cangkir.bitperfectplayer.ui.theme.BitPerfectExtendedColors
 import com.cangkir.bitperfectplayer.ui.theme.BitPerfectPlayerTheme
+import com.cangkir.bitperfectplayer.ui.theme.ContextualDynamicThemeState
 import com.cangkir.bitperfectplayer.ui.theme.CoralWarning
 import com.cangkir.bitperfectplayer.ui.theme.CoverThemeColorCache
 import com.cangkir.bitperfectplayer.ui.theme.CoverThemePaletteGenerator
@@ -195,6 +196,7 @@ class DynamicThemeAndSpectrumUiTest {
         assertEquals(Color(vibrantTokens.highlightPeakArgb), activeExtended.highlightPeak)
         assertEquals(Color(vibrantTokens.glowPrimaryArgb), activeExtended.glowPrimary)
         assertEquals(Color(vibrantTokens.glowSecondaryArgb), activeExtended.glowSecondary)
+        assertEquals(Color(vibrantTokens.mutedContentArgb), activeExtended.mutedContent)
         // Diagnostic safety indicators MUST never drift under dynamic themes.
         assertEquals(EmeraldSafe, observedTertiary)
         assertEquals(CoralWarning, observedError)
@@ -347,5 +349,117 @@ class DynamicThemeAndSpectrumUiTest {
         showArtistDetail = false
         composeRule.waitForIdle()
         assertNull(pushedContextualTokens)
+    }
+
+    @Test
+    fun artistDetailView_emitsActiveNullForMonochromeArtistAndUsesSelectedIntensityOnCarousel() {
+        val monoTrack = hiResTrack.copy(
+            uriString = "content://test/audio/mono_artist.flac",
+            artist = "Monochrome Quartet",
+            album = "Silver Tape",
+        )
+        val monoArt = solidBitmap(0xFF555555.toInt())
+        artworkLoader.seedArtistEmbeddedBitmapForTesting(
+            artistName = monoTrack.artist,
+            bitmap = monoArt,
+            targetSizePx = AlbumArtworkLoader.HERO_SIZE_PX,
+        )
+        artworkLoader.seedArtworkForTesting(monoTrack, monoArt, AlbumArtworkLoader.THUMBNAIL_SIZE_PX)
+        val monoGroup = LibraryGroup(
+            name = monoTrack.artist,
+            subtitle = "1 album · 1 track",
+            tracks = listOf(monoTrack),
+        )
+
+        var showDetail by mutableStateOf(true)
+        var lastState: ContextualDynamicThemeState = ContextualDynamicThemeState.Inactive
+
+        composeRule.setContent {
+            BitPerfectPlayerTheme {
+                if (showDetail) {
+                    ArtistDetailView(
+                        artistGroup = monoGroup,
+                        albumTrackSortSpec = TrackSortSpec(TrackSortOption.TRACK_NUMBER, SortDirection.ASC),
+                        artistTrackSortLabel = "Year",
+                        scrollResetKey = "mono_artist",
+                        activeTrackUri = null,
+                        favoriteTrackUris = emptySet(),
+                        favoriteFingerprints = emptySet(),
+                        albumArtworkLoader = artworkLoader,
+                        artistPhotoStore = null,
+                        artistPhotoRevision = 0,
+                        dynamicCoverThemeEnabled = true,
+                        dynamicThemeIntensity = DynamicThemeIntensity.VIBRANT,
+                        coverThemeColorCache = themeCache,
+                        onBack = { showDetail = false },
+                        onOpenAlbum = {},
+                        onOpenSort = {},
+                        onPlayTracks = { _, _ -> },
+                        onShuffleTracks = {},
+                        onEnqueueAllNext = {},
+                        onEnqueueAll = {},
+                        onEnqueueTrack = {},
+                        onEnqueueNext = {},
+                        onAddToPlaylist = {},
+                        onShowTrackInfo = {},
+                        onToggleFavorite = {},
+                        onSetCustomArtistPhoto = { _, _ -> },
+                        onResetCustomArtistPhoto = {},
+                        onContextualDynamicThemeStateChanged = { lastState = it },
+                    )
+                }
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 3_000L) { lastState is ContextualDynamicThemeState.Active }
+        assertEquals(ContextualDynamicThemeState.Active(null), lastState)
+
+        showDetail = false
+        composeRule.waitForIdle()
+        assertEquals(ContextualDynamicThemeState.Inactive, lastState)
+    }
+
+    @Test
+    fun artistAlbumsSection_requestsAlbumTokensWithProvidedDynamicThemeIntensity() {
+        val redCover = solidBitmap(0xFFE61919.toInt())
+        artworkLoader.seedArtworkForTesting(hiResTrack, redCover, AlbumArtworkLoader.THUMBNAIL_SIZE_PX)
+        val albumItem = com.cangkir.bitperfectplayer.library.ArtistAlbumItem(
+            albumName = hiResTrack.album,
+            year = 2022,
+            tracks = listOf(hiResTrack),
+            representativeTrack = hiResTrack,
+        )
+
+        composeRule.setContent {
+            BitPerfectPlayerTheme {
+                com.cangkir.bitperfectplayer.ui.library.ArtistAlbumsSection(
+                    albums = listOf(albumItem),
+                    albumArtworkLoader = artworkLoader,
+                    dynamicCoverThemeEnabled = true,
+                    dynamicThemeIntensity = DynamicThemeIntensity.VIBRANT,
+                    coverThemeColorCache = themeCache,
+                    onOpenAlbum = {},
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            val lookup = themeCache.peekCached(hiResTrack, intensity = DynamicThemeIntensity.VIBRANT)
+            lookup is com.cangkir.bitperfectplayer.ui.theme.CoverThemeLookup.Resolved && lookup.tokens != null
+        }
+        val vibrant = (
+            themeCache.peekCached(
+                hiResTrack,
+                intensity = DynamicThemeIntensity.VIBRANT,
+            ) as com.cangkir.bitperfectplayer.ui.theme.CoverThemeLookup.Resolved
+            ).tokens!!
+        val subtle = (
+            themeCache.peekCached(
+                hiResTrack,
+                intensity = DynamicThemeIntensity.SUBTLE,
+            ) as com.cangkir.bitperfectplayer.ui.theme.CoverThemeLookup.Resolved
+            ).tokens!!
+        assertEquals(DynamicThemeIntensity.VIBRANT, vibrant.intensity)
+        assertTrue(vibrant.primaryContainerArgb != subtle.primaryContainerArgb)
     }
 }

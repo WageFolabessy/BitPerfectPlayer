@@ -48,14 +48,18 @@ object ArtworkPaletteExtractor {
     private const val MAX_KMEANS_ITERATIONS = 12
     private const val CONVERGENCE_EPS_SQ = 1e-6f
     private const val MIN_ALPHA = 128
-    private const val MIN_RGB_DELTA = 14
-    private const val MIN_OKLCH_CHROMA = 0.032f
-    private const val MIN_OKLCH_L = 0.04f
+    private const val MIN_RGB_DELTA = 10
+    private const val MIN_OKLCH_CHROMA = 0.020f
+    private const val MIN_OKLCH_L = 0.05f
     private const val MAX_OKLCH_L = 0.975f
-    private const val MIN_CHROMATIC_WEIGHT_RATIO = 0.022f
+    private const val MIN_CHROMATIC_WEIGHT_RATIO = 0.055f
+    private const val LIGHTNESS_DISTANCE_WEIGHT = 0.55f
     private const val MIN_PRIMARY_POPULATION_SHARE = 0.06f
     private const val MIN_SECONDARY_POPULATION_SHARE = 0.04f
     private const val MIN_TERTIARY_POPULATION_SHARE = 0.035f
+    private const val MIN_CANVAS_POPULATION_SHARE = 0.45f
+    private const val MIN_CANVAS_IMAGE_SHARE = 0.30f
+    private const val CANVAS_DOMINANCE_MULTIPLIER = 1.45f
     private const val MIN_SECONDARY_HUE_SEP_DEG = 28f
     private const val MIN_SPECTRUM_HUE_SEP_DEG = 36f
 
@@ -87,7 +91,13 @@ object ArtworkPaletteExtractor {
         val totalOpaqueWeight: Float,
     )
 
-    private data class ScoredCluster(val oklch: Oklch, val lab: OkLab, val populationShare: Float, val primaryScore: Float)
+    private data class ScoredCluster(
+        val oklch: Oklch,
+        val lab: OkLab,
+        val populationShare: Float,
+        val imageShare: Float,
+        val primaryScore: Float,
+    )
 
     /**
      * Extracts a rich multi-color [ArtworkColorPalette] from ARGB [pixels] (`width * height`).
@@ -110,7 +120,8 @@ object ArtworkPaletteExtractor {
         val primary = pickPrimaryCluster(clusters)
         val secondary = pickSecondaryCluster(clusters, primary)
         val tertiary = pickTertiaryCluster(clusters, primary, secondary)
-        return buildPaletteFromClusters(primary, secondary, tertiary)
+        val canvas = pickCanvasCluster(clusters, primary)
+        return buildPaletteFromClusters(primary, secondary, tertiary, canvas)
     }
 
     private fun sampleChromaticPixels(pixels: IntArray, width: Int, height: Int, totalPixels: Int): SampleSet {
@@ -229,16 +240,26 @@ object ArtworkPaletteExtractor {
         }
 
         val totalW = samples.totalChromaticWeight.coerceAtLeast(1e-6f)
+        val totalOpaqueW = samples.totalOpaqueWeight.coerceAtLeast(1e-6f)
         val results = ArrayList<ScoredCluster>(k)
         for (c in 0 until k) {
             val w = sumW[c]
             if (w <= 1e-6f) continue
             val lab = OkLab(cL[c], cA[c], cB[c])
             val oklch = OklchColorMath.okLabToOklch(lab)
-            if (oklch.c < MIN_OKLCH_CHROMA * 0.65f) continue
+            if (oklch.c < MIN_OKLCH_CHROMA * 0.70f) continue
             val popShare = (w / totalW).coerceIn(0f, 1f)
+            val imageShare = (w / totalOpaqueW).coerceIn(0f, 1f)
             val score = computePrimaryClusterScore(popShare, oklch)
-            results.add(ScoredCluster(oklch = oklch, lab = lab, populationShare = popShare, primaryScore = score))
+            results.add(
+                ScoredCluster(
+                    oklch = oklch,
+                    lab = lab,
+                    populationShare = popShare,
+                    imageShare = imageShare,
+                    primaryScore = score,
+                ),
+            )
         }
         return results
     }
@@ -269,7 +290,7 @@ object ArtworkPaletteExtractor {
             var bestWeightedDist = -1f
 
             for (i in 0 until samples.count) {
-                val dl = samples.l[i] - prevL
+                val dl = (samples.l[i] - prevL) * LIGHTNESS_DISTANCE_WEIGHT
                 val da = samples.a[i] - prevA
                 val db = samples.b[i] - prevB
                 val dSq = dl * dl + da * da + db * db
@@ -291,7 +312,7 @@ object ArtworkPaletteExtractor {
         var bestIdx = 0
         var bestDist = Float.MAX_VALUE
         for (c in 0 until k) {
-            val dl = l - cL[c]
+            val dl = (l - cL[c]) * LIGHTNESS_DISTANCE_WEIGHT
             val da = a - cA[c]
             val db = b - cB[c]
             val d = dl * dl + da * da + db * db
@@ -359,41 +380,60 @@ object ArtworkPaletteExtractor {
         return best
     }
 
+    private fun pickCanvasCluster(clusters: List<ScoredCluster>, primary: ScoredCluster): ScoredCluster {
+        val dominantField = clusters
+            .filter { it.populationShare >= MIN_CANVAS_POPULATION_SHARE && it.imageShare >= MIN_CANVAS_IMAGE_SHARE }
+            .maxByOrNull { cluster ->
+                cluster.populationShare * (0.65f + 0.35f * (1.0f - abs(cluster.oklch.l - 0.35f)))
+            }
+        return if (dominantField != null && dominantField.populationShare >= primary.populationShare * CANVAS_DOMINANCE_MULTIPLIER) {
+            dominantField
+        } else {
+            primary
+        }
+    }
+
     private fun buildPaletteFromClusters(
         primary: ScoredCluster,
         secondary: ScoredCluster?,
         tertiary: ScoredCluster?,
+        canvasCluster: ScoredCluster,
     ): ArtworkColorPalette {
         val primaryOklch = primary.oklch
         val secondaryOklch = secondary?.oklch ?: deriveFallbackSecondaryOklch(primaryOklch)
+        val canvasOklch = canvasCluster.oklch
 
-        val canvasChroma = (primaryOklch.c * 0.14f).coerceIn(0.008f, 0.022f)
-        val canvasOklch = Oklch(l = 0.155f, c = canvasChroma, hDeg = primaryOklch.hDeg)
-        val canvasTintArgb = OklchColorMath.oklchToSrgbArgb(canvasOklch)
-        val darkInk = OklchColorMath.oklchToSrgbArgb(l = 0.145f, c = canvasChroma * 0.75f, hDeg = primaryOklch.hDeg)
+        val canvasChroma = min(
+            (canvasOklch.c * 0.16f).coerceIn(0.008f, 0.024f),
+            OklchColorMath.maxInGamutChroma(0.155f, canvasOklch.hDeg) * 0.78f,
+        )
+        val canvasTintArgb = OklchColorMath.oklchToSrgbArgb(l = 0.155f, c = canvasChroma, hDeg = canvasOklch.hDeg)
+        val darkInk = OklchColorMath.oklchToSrgbArgb(l = 0.130f, c = canvasChroma * 0.70f, hDeg = canvasOklch.hDeg)
         val darkRefSurface = OklchColorMath.oklchToSrgbArgb(
-            l = 0.220f,
+            l = 0.228f,
             c = (canvasChroma * 1.15f).coerceAtMost(0.028f),
-            hDeg = primaryOklch.hDeg,
+            hDeg = canvasOklch.hDeg,
         )
 
         val primaryAccentArgb = OklchColorMath.solveAccessibleDarkThemeAccent(
             hueDeg = primaryOklch.hDeg,
-            desiredChroma = (primaryOklch.c * 0.85f).coerceIn(0.09f, 0.16f),
-            initialLightness = 0.75f,
+            desiredChroma = (primaryOklch.c * 0.95f).coerceIn(0.075f, 0.21f),
+            initialLightness = 0.68f,
             onAccentArgb = darkInk,
             darkReferenceArgb = darkRefSurface,
             minContrastRatio = 4.5,
-            maxRelativeLuminance = 0.58,
+            maxRelativeLuminance = 0.60,
+            maxGamutChromaFraction = 0.96f,
         )
         val secondaryAccentArgb = OklchColorMath.solveAccessibleDarkThemeAccent(
             hueDeg = secondaryOklch.hDeg,
-            desiredChroma = (secondaryOklch.c * 0.85f).coerceIn(0.08f, 0.15f),
-            initialLightness = 0.75f,
+            desiredChroma = (secondaryOklch.c * 0.95f).coerceIn(0.065f, 0.19f),
+            initialLightness = 0.68f,
             onAccentArgb = darkInk,
             darkReferenceArgb = darkRefSurface,
             minContrastRatio = 4.5,
-            maxRelativeLuminance = 0.58,
+            maxRelativeLuminance = 0.60,
+            maxGamutChromaFraction = 0.96f,
         )
 
         val highlightHue = if (secondary != null && secondary.oklch.c >= primaryOklch.c * 0.85f) {
@@ -438,8 +478,8 @@ object ArtworkPaletteExtractor {
     }
 
     private fun deriveFallbackSecondaryOklch(primary: Oklch): Oklch {
-        // True single-color cover fallback: graceful analogous lift cleanly separated across OKLCH & HSL.
-        val shiftedHue = OklchColorMath.normalizeHueDeg(primary.hDeg + 48f)
+        // True single-color cover fallback: hue-region-aware analogous lift preserving cover mood.
+        val shiftedHue = OklchColorMath.deriveAnalogousSecondaryHue(primary.hDeg)
         return Oklch(
             l = (primary.l + 0.05f).coerceIn(0.50f, 0.80f),
             c = (primary.c * 0.85f).coerceIn(0.06f, 0.15f),

@@ -900,4 +900,30 @@ This file records autonomous architectural, dependency, and environment decision
   - Eliminates all three software-side oscillation paths cleanly using stable, non-deprecated Compose Foundation `1.12.1` APIs with zero new dependencies, zero permissions, and crisp unwarped audio-spec typography.
 - **Rejected Alternatives:** Deprecated `LocalOverscrollConfiguration provides null`; swallowing positive Y (`> 0f`) in `NestedScrollConnection` (breaks pull-down-to-dismiss at top of `PlaylistTrackPickerSheet`); disabling sheet dragging entirely.
 
+---
+
+## `D14.1` — Dynamic Color Pipeline Overhaul: Rich OKLCH Profiles, Decoupled Canvas Extraction, Multi-Color UI Mapping, & Context/Source Fixes (2026-12-25)
+- **Context:**
+  - Auditing `ui/theme/` after `v1.4` surfaced four root causes behind inaccurate dynamic colors:
+    1. `solveAccessibleDarkThemeAccent` started at `L = 0.75f` with `primaryChromaMin = 0.125f` (`VIBRANT`), turning saturated reds/blues/purples into pastel salmon/baby-blue/lavender, overboosting warm browns into orange-peach, and collapsing `VIBRANT` and `SUBTLE` onto the same sRGB gamut wall.
+    2. `ArtworkPaletteExtractor` forced `canvasOklch` onto `primaryOklch.hDeg`, used unweighted Euclidean `OKLab` K-Means distance (`L` dominating `a`/`b`), dropped subtle cream/midnight-navy fields (`MIN_RGB_DELTA = 14`, `MIN_OKLCH_CHROMA = 0.032f`), and used a `2.2%` chromatic gate that let tiny corner stickers hijack B&W covers.
+    3. `secondary`, `secondaryContainer`, `primaryContainer`, and theme-harmonized muted content had near-zero UI coverage while static cool-gray `TextMuted` (`#7C7C84`) remained across 16 UI files.
+    4. Monochrome/coverless detail views deleted their contextual override (leaking the currently playing track's theme), `ArtistAlbumsCarousel` omitted `dynamicThemeIntensity` (locking cards to `SUBTLE`), `CoverThemeColorCache` read `160px` MediaStore thumbnails for `FRONT_COVER` instead of preferring embedded pictures, and `VINYL_DISC` applied the `DISC` slot globally even while browsing Library/MiniPlayer.
+- **Decision:**
+  1. **Calibrated OKLCH Accent Solver & Intensity Separation (`OklchColorMath.kt`, `CoverThemePaletteGenerator.kt`):**
+     - Added `maxGamutChromaFraction` (`0.96f` `VIBRANT` vs `0.68f` `SUBTLE`) and `accentBaseL` (`0.67f` `VIBRANT` vs `0.73f` `SUBTLE`), lowered `primaryChromaMin` (`0.075f` / `0.055f`), kept hue-aware warmth for golds (`0.77..0.81`) and green/cyan balance (`0.66..0.75`), added `deriveAnalogousSecondaryHue` (so single-color gold shifts toward warm amber and blue toward azure, never green/pink), and solved `mutedContentArgb` harmoniously against `surfaceVariantArgb` for WCAG AA `>= 4.5:1` across elevated cards/strips.
+     - Verified `0` WCAG 2.1 or chroma-separation failures across all `360°` hues (`>= 0.02` chroma delta at `sat >= 0.60`, `>= 4.5:1` accents/secondary/containers/muted on `surfaceVariant`, `>= 7.0:1` primary text, dark background `< 0.05` relative luminance).
+  2. **Chroma-Weighted K-Means++ & Decoupled Canvas Selection (`ArtworkPaletteExtractor.kt`):**
+     - Weighted `L` distance by `0.55f`, lowered chroma thresholds (`MIN_RGB_DELTA = 10`, `MIN_OKLCH_CHROMA = 0.020f`), raised `MIN_CHROMATIC_WEIGHT_RATIO` to `0.055f`, and added `pickCanvasCluster` so clearly dominant area fields (`>= 45%` chromatic share, `>= 30%` image share, `>= 1.45x` primary share) govern dark background/surface hues independently of smaller focal accents.
+  3. **Purposeful Multi-Color UI Mapping (`Theme.kt` + 16 Compose files):**
+     - Added animated `BitPerfectExtendedColors.mutedContent`, mapped Shuffle tonal buttons and MiniPlayer track bar to `secondaryContainer`/`onSecondaryContainer`, mapped Shuffle/Repeat toggles, Sleep Timer badge/value, dynamic format specs, and active track numbers to `secondary`, mapped active/selected track rows to `primaryContainer`, and replaced hardcoded `TextMuted` usages with `LocalBitPerfectExtendedColors.current.mutedContent`.
+  4. **Context Isolation, Intensity Propagation, & Source Alignment (`DynamicThemeCoordinator.kt`, `AlbumArtworkLoader.kt`, `CoverThemeColorCache.kt`, `BitPerfectAppNav.kt`, `LibraryScreen.kt`, `ArtistDetailView.kt`, `ArtistAlbumsCarousel.kt`, `PlaylistsScreen.kt`):**
+     - Introduced `ContextualDynamicThemeState` (`Active(tokens)` vs `Inactive`) with separate `"library_album"` / `"library_artist"` keys so monochrome/coverless details force Monochrome Studio instead of leaking playback colors.
+     - Gated Now Playing slot selection (`DISC`/`BACK_COVER`) on `isNowPlayingPageForeground` so browsing chrome matches `FRONT_COVER` in `MiniPlayerBar`.
+     - Propagated `dynamicThemeIntensity` into `ArtistAlbumsSection`/`ArtistAlbumCard` and added API 29+ MediaStore-scoped embedded-first `AlbumArtworkLoader.loadArtworkForColorExtraction` with `embeddedFrontMissingKeys` negative caching.
+- **Rationale:**
+  - Delivers faithful, vibrant, non-pastel multi-color artwork theming with strict WCAG 2.1 safety, honest monochrome isolation, and accurate source matching across zero new dependencies or permissions.
+- **Rejected Alternatives:** Leaving `L = 0.75f` unchanged and merely raising `primaryChromaMax` (still hits the exact same sRGB gamut wall for red/blue/purple); replacing `TextMuted` globally with raw `onSurfaceVariant` (reduces visual hierarchy between primary metadata and technical specs); deleting legacy `onContextualDynamicThemeChanged` callbacks (would break existing UI tests unnecessarily).
+
+
 

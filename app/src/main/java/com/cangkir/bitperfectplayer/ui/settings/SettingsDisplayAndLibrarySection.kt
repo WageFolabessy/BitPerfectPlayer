@@ -51,7 +51,7 @@ import com.cangkir.bitperfectplayer.data.DefaultHomepage
 import com.cangkir.bitperfectplayer.data.NowPlayingArtworkStyle
 import com.cangkir.bitperfectplayer.data.SpectrumColorStyle
 import com.cangkir.bitperfectplayer.ui.theme.DynamicThemeIntensity
-import com.cangkir.bitperfectplayer.ui.theme.TextMuted
+import com.cangkir.bitperfectplayer.ui.theme.LocalBitPerfectExtendedColors
 import com.cangkir.bitperfectplayer.ui.theme.studioSwitchColors
 
 @Composable
@@ -112,7 +112,7 @@ internal fun SettingsDisplaySection(
                     Icon(
                         imageVector = Icons.Filled.ChevronRight,
                         contentDescription = null,
-                        tint = TextMuted,
+                        tint = LocalBitPerfectExtendedColors.current.mutedContent,
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -295,7 +295,7 @@ internal fun SettingsDisplaySection(
                             Text(
                                 text = "Transient particle bursts launched from beat peaks",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = TextMuted,
+                                color = LocalBitPerfectExtendedColors.current.mutedContent,
                             )
                         }
                         Spacer(modifier = Modifier.width(12.dp))
@@ -362,7 +362,7 @@ internal fun SettingsDisplaySection(
                     Text(
                         text = "Vibrant boosts multi-color artwork richness; Subtle preserves conservative matte studio surfaces.",
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextMuted,
+                        color = LocalBitPerfectExtendedColors.current.mutedContent,
                     )
                     Spacer(modifier = Modifier.height(8.dp))
 
@@ -464,7 +464,7 @@ internal fun SettingsLibraryStorageSection(
                     text = "No SAF folders linked. MediaStore tracks are scanned automatically; " +
                         "link additional local folders anytime without broad storage permissions.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = TextMuted,
+                    color = LocalBitPerfectExtendedColors.current.mutedContent,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                 )
             } else {
@@ -493,7 +493,7 @@ internal fun SettingsLibraryStorageSection(
                             Text(
                                 text = uriString,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = TextMuted,
+                                color = LocalBitPerfectExtendedColors.current.mutedContent,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -505,7 +505,7 @@ internal fun SettingsLibraryStorageSection(
                             Icon(
                                 imageVector = Icons.Filled.DeleteOutline,
                                 contentDescription = "Remove SAF folder ${formatReadableSafLabel(uriString)}",
-                                tint = TextMuted,
+                                tint = LocalBitPerfectExtendedColors.current.mutedContent,
                                 modifier = Modifier.size(20.dp),
                             )
                         }

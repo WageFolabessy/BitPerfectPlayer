@@ -55,7 +55,7 @@ import androidx.compose.ui.unit.dp
 import com.cangkir.bitperfectplayer.audio.PlaybackTrack
 import com.cangkir.bitperfectplayer.library.AlbumArtworkLoader
 import com.cangkir.bitperfectplayer.ui.TrackArtworkThumbnail
-import com.cangkir.bitperfectplayer.ui.theme.TextMuted
+import com.cangkir.bitperfectplayer.ui.theme.LocalBitPerfectExtendedColors
 
 @Composable
 internal fun TrackListView(
@@ -93,7 +93,7 @@ internal fun TrackListView(
             Icon(
                 imageVector = Icons.Filled.MusicNote,
                 contentDescription = null,
-                tint = TextMuted,
+                tint = LocalBitPerfectExtendedColors.current.mutedContent,
                 modifier = Modifier.size(40.dp),
             )
             Spacer(modifier = Modifier.height(12.dp))
@@ -204,8 +204,8 @@ internal fun TrackListRow(
     var menuExpanded by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
     val rowBg = when {
-        isSelectionMode && isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-        isActive -> MaterialTheme.colorScheme.surfaceVariant
+        isSelectionMode && isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.70f)
+        isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
         else -> Color.Transparent
     }
     val selectionSemantics = if (isSelectionMode) {
@@ -255,7 +255,7 @@ internal fun TrackListRow(
             Text(
                 text = track.trackNumberLabel.ifEmpty { "·" },
                 style = MaterialTheme.typography.labelMedium,
-                color = if (isActive) MaterialTheme.colorScheme.primary else TextMuted,
+                color = if (isActive) MaterialTheme.colorScheme.secondary else LocalBitPerfectExtendedColors.current.mutedContent,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 softWrap = false,
@@ -297,7 +297,7 @@ internal fun TrackListRow(
                     Text(
                         text = track.durationLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextMuted,
+                        color = LocalBitPerfectExtendedColors.current.mutedContent,
                         maxLines = 1,
                         softWrap = false,
                     )
@@ -315,7 +315,7 @@ internal fun TrackListRow(
             Text(
                 text = track.formatBadge,
                 style = MaterialTheme.typography.labelSmall,
-                color = TextMuted,
+                color = LocalBitPerfectExtendedColors.current.mutedContent,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -332,7 +332,7 @@ internal fun TrackListRow(
                 Icon(
                     imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                     contentDescription = if (isFavorite) "Remove ${track.title} from favorites" else "Add ${track.title} to favorites",
-                    tint = if (isFavorite) MaterialTheme.colorScheme.primary else TextMuted,
+                    tint = if (isFavorite) MaterialTheme.colorScheme.primary else LocalBitPerfectExtendedColors.current.mutedContent,
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -345,7 +345,7 @@ internal fun TrackListRow(
                     Icon(
                         imageVector = Icons.Filled.MoreVert,
                         contentDescription = "More actions for ${track.title}",
-                        tint = TextMuted,
+                        tint = LocalBitPerfectExtendedColors.current.mutedContent,
                         modifier = Modifier.size(20.dp),
                     )
                 }

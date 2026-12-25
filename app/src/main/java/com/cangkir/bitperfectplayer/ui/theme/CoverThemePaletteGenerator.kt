@@ -48,6 +48,7 @@ data class DynamicThemeTokens(
     val spectrumLowArgb: Int = secondaryArgb,
     val spectrumMidArgb: Int = primaryArgb,
     val spectrumHighArgb: Int = highlightPeakArgb,
+    val mutedContentArgb: Int = 0xFF7C7C84.toInt(),
     val intensity: DynamicThemeIntensity = DynamicThemeIntensity.SUBTLE,
 ) {
     fun toSpectrumTriad(): IntArray = intArrayOf(spectrumLowArgb, spectrumMidArgb, spectrumHighArgb)
@@ -84,42 +85,48 @@ object CoverThemePaletteGenerator {
         val containerChromaMin: Float,
         val containerChromaMax: Float,
         val maxPrimaryRelativeLum: Double,
+        val accentBaseL: Float,
+        val maxGamutChromaFraction: Float,
         val glowPrimaryL: Float,
         val glowSecondaryL: Float,
     )
 
     private val SUBTLE_PROFILE = IntensityProfile(
-        canvasChromaScale = 0.14f,
-        canvasChromaMin = 0.009f,
-        canvasChromaMax = 0.022f,
-        primaryChromaScale = 0.80f,
-        primaryChromaMin = 0.085f,
-        primaryChromaMax = 0.145f,
-        secondaryChromaScale = 0.72f,
-        secondaryChromaMin = 0.070f,
-        secondaryChromaMax = 0.125f,
-        containerChromaScale = 0.34f,
-        containerChromaMin = 0.024f,
-        containerChromaMax = 0.052f,
-        maxPrimaryRelativeLum = 0.58,
+        canvasChromaScale = 0.13f,
+        canvasChromaMin = 0.007f,
+        canvasChromaMax = 0.020f,
+        primaryChromaScale = 0.62f,
+        primaryChromaMin = 0.055f,
+        primaryChromaMax = 0.115f,
+        secondaryChromaScale = 0.56f,
+        secondaryChromaMin = 0.048f,
+        secondaryChromaMax = 0.105f,
+        containerChromaScale = 0.30f,
+        containerChromaMin = 0.020f,
+        containerChromaMax = 0.046f,
+        maxPrimaryRelativeLum = 0.56,
+        accentBaseL = 0.73f,
+        maxGamutChromaFraction = 0.68f,
         glowPrimaryL = 0.44f,
         glowSecondaryL = 0.40f,
     )
 
     private val VIBRANT_PROFILE = IntensityProfile(
         canvasChromaScale = 0.24f,
-        canvasChromaMin = 0.015f,
+        canvasChromaMin = 0.012f,
         canvasChromaMax = 0.036f,
-        primaryChromaScale = 1.05f,
-        primaryChromaMin = 0.125f,
-        primaryChromaMax = 0.205f,
-        secondaryChromaScale = 0.96f,
-        secondaryChromaMin = 0.110f,
-        secondaryChromaMax = 0.185f,
-        containerChromaScale = 0.52f,
-        containerChromaMin = 0.038f,
-        containerChromaMax = 0.078f,
-        maxPrimaryRelativeLum = 0.62,
+        primaryChromaScale = 1.02f,
+        primaryChromaMin = 0.075f,
+        primaryChromaMax = 0.225f,
+        secondaryChromaScale = 0.92f,
+        secondaryChromaMin = 0.065f,
+        secondaryChromaMax = 0.195f,
+        containerChromaScale = 0.50f,
+        containerChromaMin = 0.034f,
+        containerChromaMax = 0.076f,
+        maxPrimaryRelativeLum = 0.60,
+        accentBaseL = 0.67f,
+        maxGamutChromaFraction = 0.96f,
         glowPrimaryL = 0.52f,
         glowSecondaryL = 0.48f,
     )
@@ -147,6 +154,7 @@ object CoverThemePaletteGenerator {
         spectrumLowArgb = 0xFFB8B8BE.toInt(),
         spectrumMidArgb = 0xFFD8D8DC.toInt(),
         spectrumHighArgb = 0xFFF2F2F0.toInt(),
+        mutedContentArgb = 0xFF7C7C84.toInt(),
         intensity = DynamicThemeIntensity.SUBTLE,
     )
 
@@ -186,7 +194,7 @@ object CoverThemePaletteGenerator {
         return buildTokensInOklch(
             primary = palette.primaryOklch,
             secondary = palette.secondaryOklch,
-            canvasHueDeg = palette.canvasOklch.hDeg,
+            canvas = palette.canvasOklch,
             highlightPeakArgb = palette.highlightPeakArgb,
             spectrumLowArgb = palette.spectrumLowArgb,
             spectrumMidArgb = palette.spectrumMidArgb,
@@ -207,9 +215,9 @@ object CoverThemePaletteGenerator {
     ): DynamicThemeTokens {
         val hue = OklchColorMath.normalizeHueDeg(hueDeg)
         val sat = if (sourceSaturation.isFinite()) sourceSaturation.coerceIn(0f, 1f) else 0f
-        val baseChroma = (0.04f + sat * 0.16f).coerceIn(0.04f, 0.20f)
+        val baseChroma = (0.04f + sat * 0.18f).coerceIn(0.04f, 0.22f)
         val primary = Oklch(l = 0.72f, c = baseChroma, hDeg = hue)
-        val secondaryHue = OklchColorMath.normalizeHueDeg(hue + 40f)
+        val secondaryHue = OklchColorMath.deriveAnalogousSecondaryHue(hue)
         val secondary = Oklch(l = 0.72f, c = (baseChroma * 0.85f).coerceIn(0.04f, 0.18f), hDeg = secondaryHue)
         val highlight = OklchColorMath.oklchToSrgbArgb(
             l = 0.85f,
@@ -231,7 +239,7 @@ object CoverThemePaletteGenerator {
         return buildTokensInOklch(
             primary = primary,
             secondary = secondary,
-            canvasHueDeg = hue,
+            canvas = Oklch(l = 0.155f, c = baseChroma, hDeg = hue),
             highlightPeakArgb = highlight,
             spectrumLowArgb = specLow,
             spectrumMidArgb = specMid,
@@ -255,13 +263,14 @@ object CoverThemePaletteGenerator {
         val onSurfaceVariantArgb: Int,
         val surfaceContainerHighestArgb: Int,
         val outlineArgb: Int,
+        val mutedContentArgb: Int,
     )
 
     private fun buildDarkSurfaceRamp(canvasHue: Float, bgChroma: Float, profile: IntensityProfile): DarkSurfaceRamp {
         val backgroundArgb = OklchColorMath.oklchToSrgbArgb(l = 0.155f, c = bgChroma, hDeg = canvasHue)
         val surfaceArgb = OklchColorMath.oklchToSrgbArgb(l = 0.195f, c = bgChroma * 1.05f, hDeg = canvasHue)
         val surfaceVariantArgb = OklchColorMath.oklchToSrgbArgb(
-            l = 0.232f,
+            l = 0.228f,
             c = (bgChroma * 1.15f).coerceAtMost(profile.canvasChromaMax * 1.15f),
             hDeg = canvasHue,
         )
@@ -296,6 +305,13 @@ object CoverThemePaletteGenerator {
             againstArgb = surfaceVariantArgb,
             minRatio = TARGET_VARIANT_TEXT_CONTRAST_RATIO,
         )
+        val mutedContentArgb = OklchColorMath.solveAccessibleLightText(
+            hueDeg = canvasHue,
+            chroma = (bgChroma * 0.55f).coerceAtMost(0.014f),
+            initialLightness = 0.625f,
+            againstArgb = surfaceVariantArgb,
+            minRatio = 4.5,
+        )
         return DarkSurfaceRamp(
             backgroundArgb = backgroundArgb,
             onBackgroundArgb = onBackgroundArgb,
@@ -305,13 +321,14 @@ object CoverThemePaletteGenerator {
             onSurfaceVariantArgb = onSurfaceVariantArgb,
             surfaceContainerHighestArgb = surfaceContainerHighestArgb,
             outlineArgb = outlineArgb,
+            mutedContentArgb = mutedContentArgb,
         )
     }
 
     private fun buildTokensInOklch(
         primary: Oklch,
         secondary: Oklch,
-        canvasHueDeg: Float,
+        canvas: Oklch,
         highlightPeakArgb: Int,
         spectrumLowArgb: Int,
         spectrumMidArgb: Int,
@@ -322,15 +339,16 @@ object CoverThemePaletteGenerator {
             DynamicThemeIntensity.SUBTLE -> SUBTLE_PROFILE
             DynamicThemeIntensity.VIBRANT -> VIBRANT_PROFILE
         }
-        val canvasHue = OklchColorMath.normalizeHueDeg(canvasHueDeg)
+        val canvasHue = OklchColorMath.normalizeHueDeg(canvas.hDeg)
         val primaryHue = OklchColorMath.normalizeHueDeg(primary.hDeg)
         val secondaryHue = OklchColorMath.normalizeHueDeg(secondary.hDeg)
 
-        val bgChroma = (primary.c * profile.canvasChromaScale).coerceIn(profile.canvasChromaMin, profile.canvasChromaMax)
+        val rawBgChroma = (canvas.c * profile.canvasChromaScale).coerceIn(profile.canvasChromaMin, profile.canvasChromaMax)
+        val bgChroma = min(rawBgChroma, OklchColorMath.maxInGamutChroma(0.155f, canvasHue) * 0.78f).coerceAtLeast(0.005f)
         val surfaces = buildDarkSurfaceRamp(canvasHue, bgChroma, profile)
 
-        val onPrimaryArgb = OklchColorMath.oklchToSrgbArgb(l = 0.145f, c = bgChroma * 0.75f, hDeg = primaryHue)
-        val onSecondaryArgb = OklchColorMath.oklchToSrgbArgb(l = 0.145f, c = bgChroma * 0.75f, hDeg = secondaryHue)
+        val onPrimaryArgb = OklchColorMath.oklchToSrgbArgb(l = 0.130f, c = bgChroma * 0.70f, hDeg = primaryHue)
+        val onSecondaryArgb = OklchColorMath.oklchToSrgbArgb(l = 0.130f, c = bgChroma * 0.70f, hDeg = secondaryHue)
 
         val primaryDesiredChroma = (primary.c * profile.primaryChromaScale).coerceIn(
             profile.primaryChromaMin,
@@ -339,11 +357,12 @@ object CoverThemePaletteGenerator {
         val primaryArgb = OklchColorMath.solveAccessibleDarkThemeAccent(
             hueDeg = primaryHue,
             desiredChroma = primaryDesiredChroma,
-            initialLightness = 0.75f,
+            initialLightness = profile.accentBaseL,
             onAccentArgb = onPrimaryArgb,
             darkReferenceArgb = surfaces.surfaceVariantArgb,
             minContrastRatio = MIN_ACCENT_CONTRAST_RATIO,
             maxRelativeLuminance = profile.maxPrimaryRelativeLum,
+            maxGamutChromaFraction = profile.maxGamutChromaFraction,
         )
 
         val secondaryDesiredChroma = (secondary.c * profile.secondaryChromaScale).coerceIn(
@@ -353,11 +372,12 @@ object CoverThemePaletteGenerator {
         val secondaryArgb = OklchColorMath.solveAccessibleDarkThemeAccent(
             hueDeg = secondaryHue,
             desiredChroma = secondaryDesiredChroma,
-            initialLightness = 0.74f,
+            initialLightness = profile.accentBaseL,
             onAccentArgb = onSecondaryArgb,
             darkReferenceArgb = surfaces.surfaceVariantArgb,
             minContrastRatio = MIN_ACCENT_CONTRAST_RATIO,
             maxRelativeLuminance = profile.maxPrimaryRelativeLum,
+            maxGamutChromaFraction = profile.maxGamutChromaFraction,
         )
 
         val primaryContainerChroma = (primary.c * profile.containerChromaScale).coerceIn(
@@ -420,6 +440,7 @@ object CoverThemePaletteGenerator {
             spectrumLowArgb = spectrumLowArgb,
             spectrumMidArgb = spectrumMidArgb,
             spectrumHighArgb = spectrumHighArgb,
+            mutedContentArgb = surfaces.mutedContentArgb,
             intensity = intensity,
         )
     }

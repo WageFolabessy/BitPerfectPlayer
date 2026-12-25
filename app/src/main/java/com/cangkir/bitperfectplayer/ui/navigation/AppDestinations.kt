@@ -89,8 +89,8 @@ internal fun BitPerfectLibraryDestination(
         onSetCustomArtistPhoto = { artist, uri -> viewModel.library.updateCustomArtistPhoto(artist, uri) },
         onResetCustomArtistPhoto = { artist -> viewModel.library.updateCustomArtistPhoto(artist, null) },
         onDetailViewOpenChanged = { isOpen -> rootPagerNavigator.isLibraryDetailOpen = isOpen },
-        onContextualDynamicThemeChanged = { tokens ->
-            viewModel.setContextualDynamicTheme("library", tokens)
+        onContextualDynamicThemeStateChanged = { key, state ->
+            viewModel.dynamicTheme.updateContextualDynamicTheme(key, state)
         },
         isForegroundPage = rootPagerNavigator.isLibraryPageForeground,
         externalSearchQuery = shellState.librarySearchQuery,
@@ -147,8 +147,8 @@ internal fun BitPerfectPlaylistsDestination(
         coverThemeColorCache = visualAssets.coverThemeColorCache,
         isForegroundPage = rootPagerNavigator.isPlaylistsPageForeground,
         onDetailViewOpenChanged = { isOpen -> rootPagerNavigator.isPlaylistsDetailOpen = isOpen },
-        onContextualDynamicThemeChanged = { tokens ->
-            viewModel.setContextualDynamicTheme("playlists", tokens)
+        onContextualDynamicThemeStateChanged = { state ->
+            viewModel.dynamicTheme.updateContextualDynamicTheme("playlists", state)
         },
     )
 }

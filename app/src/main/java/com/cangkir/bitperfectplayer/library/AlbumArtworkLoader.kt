@@ -52,6 +52,7 @@ class AlbumArtworkLoader(context: Context) {
     private val memoryCache: LruCache<String, Bitmap> = createMemoryCache()
     private val slotMemoryCache: LruCache<String, Bitmap> = createSlotMemoryCache()
     private val missingKeys = ConcurrentHashMap.newKeySet<String>()
+    private val embeddedFrontMissingKeys = ConcurrentHashMap.newKeySet<String>()
     private val slotMissingKeys = ConcurrentHashMap.newKeySet<String>()
     private val folderCoverUriCache = ConcurrentHashMap<String, String>()
     private val folderResolvedTrackKeyCache = ConcurrentHashMap<String, String>()
@@ -173,6 +174,7 @@ class AlbumArtworkLoader(context: Context) {
      */
     fun clearNegativeCache() {
         missingKeys.clear()
+        embeddedFrontMissingKeys.clear()
         slotMissingKeys.clear()
         folderCoverUriCache.clear()
         folderResolvedTrackKeyCache.clear()
@@ -182,6 +184,7 @@ class AlbumArtworkLoader(context: Context) {
         val bucket = AlbumArtworkHelper.normalizeSizeBucket(targetSizePx)
         val key = memoryKeyFor(track, bucket)
         missingKeys.remove(key)
+        embeddedFrontMissingKeys.remove(key)
         folderResolvedTrackKeyCache.clear()
         memoryCache.put(key, bitmap)
     }
@@ -416,6 +419,49 @@ class AlbumArtworkLoader(context: Context) {
                 found
             }
         }
+    }
+
+    /**
+     * Loads `FRONT_COVER` bitmap for Dynamic Theme / spectrum color extraction, preferring the
+     * embedded picture over MediaStore's `160px` OS thumbnail on API 29+ MediaStore URIs so
+     * extracted colors always match the artwork shown in Now Playing (while reusing `600px` hero
+     * memory cache in `0 ms` when present, and delegating SAF / API < 29 directly to [loadArtwork]
+     * which already extracts embedded art first with disk caching).
+     */
+    suspend fun loadArtworkForColorExtraction(track: PlaybackTrack): Bitmap? {
+        getCachedFromMemory(track, HERO_SIZE_PX)?.let { return it }
+        val uri = runCatching { track.uriString.toUri() }.getOrNull()
+        val shouldPreferEmbeddedOverMediaStore = uri != null &&
+            isMediaStoreUri(uri) &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        if (shouldPreferEmbeddedOverMediaStore) {
+            val thumbKey = memoryKeyFor(track, THUMBNAIL_SIZE_PX)
+            val heroKey = memoryKeyFor(track, HERO_SIZE_PX)
+            val knownMissing = missingKeys.contains(thumbKey) ||
+                missingKeys.contains(heroKey) ||
+                embeddedFrontMissingKeys.contains(thumbKey)
+            if (!knownMissing) {
+                val embedded = withContext(Dispatchers.IO) {
+                    yieldIfTrackCurrentlyOpening(track.uriString)
+                    decodeSemaphore.withPermit {
+                        getCachedFromMemory(track, HERO_SIZE_PX)?.let { return@withPermit it }
+                        if (embeddedFrontMissingKeys.contains(thumbKey)) return@withPermit null
+                        val decoded = extractEmbeddedPicture(track, uri, THUMBNAIL_SIZE_PX)
+                        if (decoded == null) {
+                            embeddedFrontMissingKeys.add(thumbKey)
+                            null
+                        } else {
+                            val normalized = constrainMaxDimension(decoded, THUMBNAIL_SIZE_PX)
+                            missingKeys.remove(thumbKey)
+                            memoryCache.put(thumbKey, normalized)
+                            normalized
+                        }
+                    }
+                }
+                if (embedded != null) return embedded
+            }
+        }
+        return loadArtwork(track, THUMBNAIL_SIZE_PX)
     }
 
     private fun extractEmbeddedSlotBytes(track: PlaybackTrack, slot: EmbeddedArtworkSlot): ByteArray? {

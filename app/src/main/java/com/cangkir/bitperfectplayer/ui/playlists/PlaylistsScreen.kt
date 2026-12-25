@@ -54,6 +54,7 @@ import com.cangkir.bitperfectplayer.library.TrackSortOption
 import com.cangkir.bitperfectplayer.library.TrackSortScope
 import com.cangkir.bitperfectplayer.library.TrackSortSpec
 import com.cangkir.bitperfectplayer.ui.TrackSortBottomSheet
+import com.cangkir.bitperfectplayer.ui.theme.ContextualDynamicThemeState
 import com.cangkir.bitperfectplayer.ui.theme.CoralWarning
 import com.cangkir.bitperfectplayer.ui.theme.CoverThemeColorCache
 import com.cangkir.bitperfectplayer.ui.theme.CoverThemeLookup
@@ -97,6 +98,7 @@ fun PlaylistsScreen(
     isForegroundPage: Boolean = true,
     onDetailViewOpenChanged: (Boolean) -> Unit = {},
     onContextualDynamicThemeChanged: ((DynamicThemeTokens?) -> Unit)? = null,
+    onContextualDynamicThemeStateChanged: ((ContextualDynamicThemeState) -> Unit)? = null,
 ) {
     var openedPlaylistId by rememberSaveable { mutableStateOf<Long?>(null) }
     var showMostPlayedDetail by rememberSaveable { mutableStateOf(false) }
@@ -129,6 +131,7 @@ fun PlaylistsScreen(
     }
 
     val latestOnThemeChanged by rememberUpdatedState(onContextualDynamicThemeChanged)
+    val latestOnThemeStateChanged by rememberUpdatedState(onContextualDynamicThemeStateChanged)
     val playlistThemeCandidates = remember(openedPlaylist) {
         openedPlaylist?.let { ThemeArtworkCandidateSelector.selectStableCandidates(it.tracks) }.orEmpty()
     }
@@ -140,26 +143,34 @@ fun PlaylistsScreen(
         playlistThemeCandidates,
         coverThemeColorCache,
     ) {
-        val cb = latestOnThemeChanged ?: return@LaunchedEffect
+        val stateCb = latestOnThemeStateChanged
+        val legacyCb = latestOnThemeChanged
+        if (stateCb == null && legacyCb == null) return@LaunchedEffect
         val targetPlaylist = openedPlaylist?.takeIf { dynamicCoverThemeEnabled && isForegroundPage }
         if (targetPlaylist == null || coverThemeColorCache == null) {
-            cb(null)
+            stateCb?.invoke(ContextualDynamicThemeState.Inactive)
+            legacyCb?.invoke(null)
             return@LaunchedEffect
         }
         val peeked = playlistThemeCandidates.firstNotNullOfOrNull {
             (coverThemeColorCache.peekCached(it, intensity = dynamicThemeIntensity) as? CoverThemeLookup.Resolved)?.tokens
         }
         if (peeked != null) {
-            cb(peeked)
+            stateCb?.invoke(ContextualDynamicThemeState.Active(peeked))
+            legacyCb?.invoke(peeked)
         }
         val resolved = coverThemeColorCache.resolveFirstChromaticTokens(
             candidates = playlistThemeCandidates,
             intensity = dynamicThemeIntensity,
         )
-        cb(resolved)
+        stateCb?.invoke(ContextualDynamicThemeState.Active(resolved))
+        legacyCb?.invoke(resolved)
     }
     DisposableEffect(Unit) {
-        onDispose { latestOnThemeChanged?.invoke(null) }
+        onDispose {
+            latestOnThemeStateChanged?.invoke(ContextualDynamicThemeState.Inactive)
+            latestOnThemeChanged?.invoke(null)
+        }
     }
 
     val exportLauncher = rememberLauncherForActivityResult(

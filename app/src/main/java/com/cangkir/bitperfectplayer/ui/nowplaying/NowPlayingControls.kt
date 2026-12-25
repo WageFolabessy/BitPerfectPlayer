@@ -76,7 +76,7 @@ import com.cangkir.bitperfectplayer.library.EmbeddedArtworkSlot
 import com.cangkir.bitperfectplayer.ui.TrackArtworkThumbnail
 import com.cangkir.bitperfectplayer.ui.formatDurationMs
 import com.cangkir.bitperfectplayer.ui.rememberDelayedPreparingIndicator
-import com.cangkir.bitperfectplayer.ui.theme.TextMuted
+import com.cangkir.bitperfectplayer.ui.theme.LocalBitPerfectExtendedColors
 import kotlinx.coroutines.flow.StateFlow
 
 internal const val NOW_PLAYING_SQUARE_ARTWORK_TEST_TAG = "now_playing_square_artwork"
@@ -338,7 +338,7 @@ internal fun NowPlayingTransportRow(
             Icon(
                 imageVector = Icons.Filled.Shuffle,
                 contentDescription = if (shuffleEnabled) "Disable shuffle" else "Enable shuffle",
-                tint = if (shuffleEnabled) MaterialTheme.colorScheme.primary else TextMuted,
+                tint = if (shuffleEnabled) MaterialTheme.colorScheme.secondary else LocalBitPerfectExtendedColors.current.mutedContent,
             )
         }
 
@@ -403,7 +403,11 @@ internal fun NowPlayingTransportRow(
             Icon(
                 imageVector = if (repeatMode == RepeatMode.ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
                 contentDescription = "Repeat mode: ${repeatMode.name}",
-                tint = if (repeatMode != RepeatMode.OFF) MaterialTheme.colorScheme.primary else TextMuted,
+                tint = if (repeatMode != RepeatMode.OFF) {
+                    MaterialTheme.colorScheme.secondary
+                } else {
+                    LocalBitPerfectExtendedColors.current.mutedContent
+                },
             )
         }
     }
@@ -450,7 +454,7 @@ internal fun NowPlayingAudioModeStrip(modeDotColor: Color, modeShortLabel: Strin
             Icon(
                 imageVector = Icons.Filled.ChevronRight,
                 contentDescription = "Configure audio output mode",
-                tint = TextMuted,
+                tint = LocalBitPerfectExtendedColors.current.mutedContent,
                 modifier = Modifier.size(18.dp),
             )
         }

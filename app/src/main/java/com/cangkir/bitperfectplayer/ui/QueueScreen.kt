@@ -70,7 +70,7 @@ import com.cangkir.bitperfectplayer.audio.PlaybackTrack
 import com.cangkir.bitperfectplayer.audio.QueueSourceType
 import com.cangkir.bitperfectplayer.audio.RepeatMode
 import com.cangkir.bitperfectplayer.library.AlbumArtworkLoader
-import com.cangkir.bitperfectplayer.ui.theme.TextMuted
+import com.cangkir.bitperfectplayer.ui.theme.LocalBitPerfectExtendedColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -165,7 +165,7 @@ fun QueueScreen(
                         Text(
                             text = activeContext.formatQueueSubtitle(queue.size),
                             style = MaterialTheme.typography.labelMedium,
-                            color = TextMuted,
+                            color = LocalBitPerfectExtendedColors.current.mutedContent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -190,7 +190,11 @@ fun QueueScreen(
                         Icon(
                             imageVector = Icons.Filled.Shuffle,
                             contentDescription = if (queue.shuffleEnabled) "Disable shuffle" else "Enable shuffle",
-                            tint = if (queue.shuffleEnabled) MaterialTheme.colorScheme.primary else TextMuted,
+                            tint = if (queue.shuffleEnabled) {
+                                MaterialTheme.colorScheme.secondary
+                            } else {
+                                LocalBitPerfectExtendedColors.current.mutedContent
+                            },
                         )
                     }
                     IconButton(
@@ -200,7 +204,11 @@ fun QueueScreen(
                         Icon(
                             imageVector = if (queue.repeatMode == RepeatMode.ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
                             contentDescription = "Cycle repeat mode (${queue.repeatMode.name})",
-                            tint = if (queue.repeatMode != RepeatMode.OFF) MaterialTheme.colorScheme.primary else TextMuted,
+                            tint = if (queue.repeatMode != RepeatMode.OFF) {
+                                MaterialTheme.colorScheme.secondary
+                            } else {
+                                LocalBitPerfectExtendedColors.current.mutedContent
+                            },
                         )
                     }
                     IconButton(
@@ -300,7 +308,7 @@ private fun QueueTrackRow(
 ) {
     val rowBg = when {
         isDragged -> MaterialTheme.colorScheme.surfaceContainerHighest
-        isCurrent -> MaterialTheme.colorScheme.surfaceVariant
+        isCurrent -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
         else -> Color.Transparent
     }
     val compactSpec = remember(track.container, track.codec, track.bitDepth, track.sampleRateHz) {
@@ -350,7 +358,7 @@ private fun QueueTrackRow(
                 Icon(
                     imageVector = Icons.Rounded.DragHandle,
                     contentDescription = "Reorder track",
-                    tint = if (isDragged) MaterialTheme.colorScheme.primary else TextMuted,
+                    tint = if (isDragged) MaterialTheme.colorScheme.primary else LocalBitPerfectExtendedColors.current.mutedContent,
                     modifier = Modifier.size(22.dp),
                 )
             }
@@ -458,7 +466,7 @@ private fun AddTrackToQueueDialog(
                         Icon(
                             imageVector = Icons.Filled.Search,
                             contentDescription = null,
-                            tint = TextMuted,
+                            tint = LocalBitPerfectExtendedColors.current.mutedContent,
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
@@ -470,7 +478,7 @@ private fun AddTrackToQueueDialog(
                                 Text(
                                     text = "Search tracks...",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = TextMuted,
+                                    color = LocalBitPerfectExtendedColors.current.mutedContent,
                                     maxLines = 1,
                                     softWrap = false,
                                 )
@@ -494,7 +502,7 @@ private fun AddTrackToQueueDialog(
                                 Icon(
                                     imageVector = Icons.Filled.Close,
                                     contentDescription = "Clear search",
-                                    tint = TextMuted,
+                                    tint = LocalBitPerfectExtendedColors.current.mutedContent,
                                     modifier = Modifier.size(16.dp),
                                 )
                             }
@@ -530,7 +538,7 @@ private fun AddTrackToQueueDialog(
                     Text(
                         text = if (searchQuery.isNotBlank()) "No matching tracks." else "No tracks available.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = TextMuted,
+                        color = LocalBitPerfectExtendedColors.current.mutedContent,
                         modifier = Modifier.padding(vertical = 12.dp),
                     )
                 } else {

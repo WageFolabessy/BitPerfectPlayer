@@ -51,10 +51,10 @@ import com.cangkir.bitperfectplayer.ui.theme.CoralWarning
 import com.cangkir.bitperfectplayer.ui.theme.CoralWarningContainer
 import com.cangkir.bitperfectplayer.ui.theme.EmeraldSafe
 import com.cangkir.bitperfectplayer.ui.theme.EmeraldSafeContainer
+import com.cangkir.bitperfectplayer.ui.theme.LocalBitPerfectExtendedColors
 import com.cangkir.bitperfectplayer.ui.theme.OnAmberIndicatedContainer
 import com.cangkir.bitperfectplayer.ui.theme.OnCoralWarningContainer
 import com.cangkir.bitperfectplayer.ui.theme.OnEmeraldSafeContainer
-import com.cangkir.bitperfectplayer.ui.theme.TextMuted
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -181,7 +181,7 @@ fun DiagnosticsScreen(
                         Text(
                             text = "SIGNAL SUMMARY",
                             style = MaterialTheme.typography.labelMedium,
-                            color = TextMuted,
+                            color = LocalBitPerfectExtendedColors.current.mutedContent,
                             modifier = Modifier.padding(horizontal = 2.dp),
                         )
                         Surface(
@@ -226,7 +226,7 @@ fun DiagnosticsScreen(
                         Text(
                             text = "6-STAGE SIGNAL CHAIN",
                             style = MaterialTheme.typography.labelMedium,
-                            color = TextMuted,
+                            color = LocalBitPerfectExtendedColors.current.mutedContent,
                             modifier = Modifier.padding(horizontal = 2.dp),
                         )
                         Row(
@@ -312,7 +312,7 @@ private fun DiagnosticKeyValueRow(label: String, value: String) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            color = TextMuted,
+            color = LocalBitPerfectExtendedColors.current.mutedContent,
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(

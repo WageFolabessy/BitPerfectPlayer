@@ -48,7 +48,7 @@ import com.cangkir.bitperfectplayer.audio.ReplayGainMode
 import com.cangkir.bitperfectplayer.audio.ReplayGainProcessor
 import com.cangkir.bitperfectplayer.audio.SleepTimerState
 import com.cangkir.bitperfectplayer.ui.SleepTimerSettingsValueLeaf
-import com.cangkir.bitperfectplayer.ui.theme.TextMuted
+import com.cangkir.bitperfectplayer.ui.theme.LocalBitPerfectExtendedColors
 import com.cangkir.bitperfectplayer.ui.theme.studioSwitchColors
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.StateFlow
@@ -321,7 +321,7 @@ private fun SettingsReplayGainActiveControls(
             Text(
                 text = "Clamps gain against track/album peak tag",
                 style = MaterialTheme.typography.labelSmall,
-                color = TextMuted,
+                color = LocalBitPerfectExtendedColors.current.mutedContent,
             )
         }
         Spacer(modifier = Modifier.width(12.dp))
@@ -362,7 +362,7 @@ private fun SettingsSleepTimerRow(sleepTimerStateFlow: StateFlow<SleepTimerState
         Icon(
             imageVector = Icons.Filled.ChevronRight,
             contentDescription = "Configure sleep timer",
-            tint = TextMuted,
+            tint = LocalBitPerfectExtendedColors.current.mutedContent,
         )
     }
 }
@@ -417,7 +417,7 @@ private fun SettingsDiagnosticsShortcutRow(
         Icon(
             imageVector = Icons.Filled.ChevronRight,
             contentDescription = "Open 6-Stage Audio Diagnostics",
-            tint = TextMuted,
+            tint = LocalBitPerfectExtendedColors.current.mutedContent,
         )
     }
 }

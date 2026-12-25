@@ -298,7 +298,7 @@ class CoverThemeColorCache(private val albumArtworkLoader: AlbumArtworkLoader) :
     }
 
     private suspend fun loadSlotBitmap(track: PlaybackTrack, slot: EmbeddedArtworkSlot): Bitmap? = when (slot) {
-        EmbeddedArtworkSlot.FRONT_COVER -> albumArtworkLoader.loadArtwork(track, AlbumArtworkLoader.THUMBNAIL_SIZE_PX)
+        EmbeddedArtworkSlot.FRONT_COVER -> albumArtworkLoader.loadArtworkForColorExtraction(track)
         EmbeddedArtworkSlot.DISC -> albumArtworkLoader.loadTrackSlotBitmap(
             track = track,
             slot = EmbeddedArtworkSlot.DISC,

@@ -27,6 +27,8 @@ class OklchColorMathAndPaletteTest {
         val onSurfaceContrast = OklchColorMath.contrastRatio(tokens.onSurfaceArgb, tokens.surfaceArgb)
         val onPrimaryContainer = OklchColorMath.contrastRatio(tokens.onPrimaryContainerArgb, tokens.primaryContainerArgb)
         val onSecondaryContainer = OklchColorMath.contrastRatio(tokens.onSecondaryContainerArgb, tokens.secondaryContainerArgb)
+        val mutedOnBackground = OklchColorMath.contrastRatio(tokens.mutedContentArgb, tokens.backgroundArgb)
+        val mutedOnSurfaceVariant = OklchColorMath.contrastRatio(tokens.mutedContentArgb, tokens.surfaceVariantArgb)
         val bgLum = OklchColorMath.relativeLuminance(tokens.backgroundArgb)
 
         assertTrue("$label: primary/onPrimary $primaryOnPrimary < 4.5", primaryOnPrimary >= 4.5)
@@ -38,6 +40,8 @@ class OklchColorMathAndPaletteTest {
         assertTrue("$label: onSurface/surface $onSurfaceContrast < 7.0", onSurfaceContrast >= 7.0)
         assertTrue("$label: onPrimaryContainer $onPrimaryContainer < 4.5", onPrimaryContainer >= 4.5)
         assertTrue("$label: onSecondaryContainer $onSecondaryContainer < 4.5", onSecondaryContainer >= 4.5)
+        assertTrue("$label: mutedContent/background $mutedOnBackground < 4.5", mutedOnBackground >= 4.5)
+        assertTrue("$label: mutedContent/surfaceVariant $mutedOnSurfaceVariant < 4.5", mutedOnSurfaceVariant >= 4.5)
         assertTrue("$label: background luminance $bgLum >= 0.05", bgLum < 0.05)
     }
 
@@ -246,10 +250,105 @@ class OklchColorMathAndPaletteTest {
             val subtlePrimaryC = OklchColorMath.argbToOklch(subtle.primaryArgb).c
             val vibrantPrimaryC = OklchColorMath.argbToOklch(vibrant.primaryArgb).c
             assertTrue(
-                "VIBRANT chroma ($vibrantPrimaryC) should be >= SUBTLE chroma ($subtlePrimaryC) at hue=$hueDeg",
-                vibrantPrimaryC >= subtlePrimaryC - 0.005f,
+                "VIBRANT chroma ($vibrantPrimaryC) should exceed SUBTLE chroma ($subtlePrimaryC) by >= 0.02 at hue=$hueDeg",
+                vibrantPrimaryC >= subtlePrimaryC + 0.02f,
             )
         }
+    }
+
+    @Test
+    fun vibrantAndSubtleProfiles_preserveRichChromaAndNaturalWarmBrownWithoutPastelWashout() {
+        val redPixels = IntArray(32 * 32) { 0xFFE61919.toInt() }
+        val bluePixels = IntArray(32 * 32) { 0xFF1D4ED8.toInt() }
+        val purplePixels = IntArray(32 * 32) { 0xFF7C3AED.toInt() }
+        val brownPixels = IntArray(32 * 32) { 0xFF7C4A2D.toInt() }
+
+        val cases = listOf(
+            "Pure Red" to redPixels,
+            "Cobalt Blue" to bluePixels,
+            "Royal Purple" to purplePixels,
+            "Warm Brown" to brownPixels,
+        )
+        val tokensByName = cases.associate { (name, px) ->
+            val subtle = CoverThemePaletteGenerator.extractThemeTokens(px, 32, 32, DynamicThemeIntensity.SUBTLE)!!
+            val vibrant = CoverThemePaletteGenerator.extractThemeTokens(px, 32, 32, DynamicThemeIntensity.VIBRANT)!!
+            assertStrictWcagAndStudioBounds("$name/SUBTLE", subtle)
+            assertStrictWcagAndStudioBounds("$name/VIBRANT", vibrant)
+            assertTrue("$name VIBRANT and SUBTLE primaries must differ", vibrant.primaryArgb != subtle.primaryArgb)
+            name to vibrant
+        }
+
+        assertTrue(OklchColorMath.argbToOklch(tokensByName.getValue("Pure Red").primaryArgb).c >= 0.18f)
+        assertTrue(OklchColorMath.argbToOklch(tokensByName.getValue("Cobalt Blue").primaryArgb).c >= 0.15f)
+        assertTrue(OklchColorMath.argbToOklch(tokensByName.getValue("Royal Purple").primaryArgb).c >= 0.17f)
+        assertTrue(OklchColorMath.argbToOklch(tokensByName.getValue("Warm Brown").primaryArgb).c <= 0.11f)
+
+        // Single-color gold and blue derive mood-faithful analogous secondaries (never green/pink).
+        val goldSecondaryHue = OklchColorMath.argbToOklch(
+            CoverThemePaletteGenerator.extractThemeTokens(
+                IntArray(32 * 32) { 0xFFFFCC00.toInt() },
+                32,
+                32,
+                DynamicThemeIntensity.VIBRANT,
+            )!!.secondaryArgb,
+        ).hDeg
+        assertTrue("Expected warm amber secondary for gold, got $goldSecondaryHue", goldSecondaryHue in 35f..75f)
+        val blueSecondaryHue = OklchColorMath.argbToOklch(
+            tokensByName.getValue("Cobalt Blue").secondaryArgb,
+        ).hDeg
+        assertTrue("Expected azure/sky secondary for blue, got $blueSecondaryHue", blueSecondaryHue in 210f..255f)
+    }
+
+    @Test
+    fun artworkPaletteExtractor_decouplesDominantDarkCanvasFromFocalAccentAndRejectsCornerStickers() {
+        val width = 48
+        val height = 48
+
+        // 75% Dark Navy sky + 25% bright Orange moon centered -> Orange primary, Dark Navy canvas.
+        val navyAndMoon = IntArray(width * height) { idx ->
+            val x = idx % width
+            val y = idx / width
+            if (x in 12 until 36 && y in 12 until 36) 0xFFF07020.toInt() else 0xFF0D1628.toInt()
+        }
+        val navyMoonPalette = ArtworkPaletteExtractor.extractPalette(navyAndMoon, width, height)
+        assertFalse(navyMoonPalette.isMonochrome)
+        val orangeHue = OklchColorMath.argbToOklch(0xFFF07020.toInt()).hDeg
+        val navyHue = OklchColorMath.argbToOklch(0xFF0D1628.toInt()).hDeg
+        assertTrue(
+            "Expected focal orange primary, got ${navyMoonPalette.primaryOklch.hDeg}",
+            OklchColorMath.circularHueDistanceDeg(navyMoonPalette.primaryOklch.hDeg, orangeHue) <= 15f,
+        )
+        assertTrue(
+            "Expected dominant dark navy canvas, got ${navyMoonPalette.canvasOklch.hDeg}",
+            OklchColorMath.circularHueDistanceDeg(navyMoonPalette.canvasOklch.hDeg, navyHue) <= 15f,
+        )
+        val navyMoonTokens = CoverThemePaletteGenerator.generateTokensFromPalette(navyMoonPalette, DynamicThemeIntensity.VIBRANT)!!
+        assertStrictWcagAndStudioBounds("Navy+Moon", navyMoonTokens)
+        assertTrue(
+            "Expected background hue to follow dark navy canvas, got ${OklchColorMath.argbToOklch(navyMoonTokens.backgroundArgb).hDeg}",
+            OklchColorMath.circularHueDistanceDeg(OklchColorMath.argbToOklch(navyMoonTokens.backgroundArgb).hDeg, navyHue) <= 20f,
+        )
+
+        // 96% B&W photo + 4% red corner sticker -> must stay Monochrome Studio (no sticker hijack).
+        val bwWithSticker = IntArray(width * height) { idx ->
+            val x = idx % width
+            val y = idx / width
+            if (x < 10 && y < 10) 0xFFE62020.toInt() else 0xFF202022.toInt()
+        }
+        assertTrue(ArtworkPaletteExtractor.extractPalette(bwWithSticker, width, height).isMonochrome)
+
+        // 70% Warm Cream + 30% Dark Brown -> preserves chromatic warm cream instead of discarding low chroma.
+        val creamAndBrown = IntArray(width * height) { idx ->
+            val y = idx / width
+            if (y >= 34) 0xFF5A3A28.toInt() else 0xFFE8DCC8.toInt()
+        }
+        val creamPalette = ArtworkPaletteExtractor.extractPalette(creamAndBrown, width, height)
+        assertFalse("Warm cream vintage cover should stay chromatic", creamPalette.isMonochrome)
+        val creamHue = OklchColorMath.argbToOklch(0xFFE8DCC8.toInt()).hDeg
+        assertTrue(
+            "Expected warm cream hue ($creamHue), got ${creamPalette.primaryOklch.hDeg}",
+            OklchColorMath.circularHueDistanceDeg(creamPalette.primaryOklch.hDeg, creamHue) <= 20f,
+        )
     }
 
     @Test
