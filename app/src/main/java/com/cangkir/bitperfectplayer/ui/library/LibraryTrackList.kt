@@ -1,7 +1,8 @@
 package com.cangkir.bitperfectplayer.ui.library
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -44,6 +46,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,6 +70,10 @@ internal fun TrackListView(
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
     showTrackNumber: Boolean = false,
+    isSelectionMode: Boolean = false,
+    selectedTrackUris: Set<String> = emptySet(),
+    onToggleSelectTrack: ((PlaybackTrack) -> Unit)? = null,
+    onLongPressSelectTrack: ((PlaybackTrack) -> Unit)? = null,
     onPlayTracks: (List<PlaybackTrack>, Int) -> Unit,
     onEnqueueTrack: (PlaybackTrack) -> Unit,
     onEnqueueNext: (PlaybackTrack) -> Unit,
@@ -131,6 +139,7 @@ internal fun TrackListView(
         state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 12.dp),
+        overscrollEffect = null,
     ) {
         itemsIndexed(
             items = tracks,
@@ -140,32 +149,40 @@ internal fun TrackListView(
             val isActive = track.uriString == activeTrackUri
             val isFav = track.uriString in favoriteTrackUris ||
                 track.contentFingerprint?.lowercase()?.let { it in favoriteFingerprints } == true
+            val isSelected = isSelectionMode && track.uriString in selectedTrackUris
 
-            TrackListRow(
-                track = track,
-                isActive = isActive,
-                isFavorite = isFav,
-                showTrackNumber = showTrackNumber,
-                albumArtworkLoader = albumArtworkLoader,
-                onPlay = { onPlayTracks(tracks, index) },
-                onToggleFavorite = onToggleFavorite,
-                onEnqueueNext = onEnqueueNext,
-                onEnqueueTrack = onEnqueueTrack,
-                onAddToPlaylist = onAddToPlaylist,
-                onShowTrackInfo = onShowTrackInfo,
-            )
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-                modifier = Modifier.padding(
-                    start = if (showTrackNumber) 110.dp else 76.dp,
-                    end = 16.dp,
-                ),
-            )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                TrackListRow(
+                    track = track,
+                    isActive = isActive,
+                    isFavorite = isFav,
+                    showTrackNumber = showTrackNumber,
+                    isSelectionMode = isSelectionMode,
+                    isSelected = isSelected,
+                    albumArtworkLoader = albumArtworkLoader,
+                    onPlay = { onPlayTracks(tracks, index) },
+                    onToggleSelect = onToggleSelectTrack?.let { callback -> { callback(track) } },
+                    onLongPressSelect = onLongPressSelectTrack?.let { callback -> { callback(track) } },
+                    onToggleFavorite = onToggleFavorite,
+                    onEnqueueNext = onEnqueueNext,
+                    onEnqueueTrack = onEnqueueTrack,
+                    onAddToPlaylist = onAddToPlaylist,
+                    onShowTrackInfo = onShowTrackInfo,
+                )
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                    modifier = Modifier.padding(
+                        start = if (showTrackNumber) 110.dp else 76.dp,
+                        end = 16.dp,
+                    ),
+                )
+            }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun TrackListRow(
     track: PlaybackTrack,
@@ -179,24 +196,61 @@ internal fun TrackListRow(
     onEnqueueTrack: (PlaybackTrack) -> Unit,
     onAddToPlaylist: (PlaybackTrack) -> Unit,
     onShowTrackInfo: (PlaybackTrack) -> Unit,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onToggleSelect: (() -> Unit)? = null,
+    onLongPressSelect: (() -> Unit)? = null,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
+    val rowBg = when {
+        isSelectionMode && isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+        isActive -> MaterialTheme.colorScheme.surfaceVariant
+        else -> Color.Transparent
+    }
+    val selectionSemantics = if (isSelectionMode) {
+        Modifier.semantics { selected = isSelected }
+    } else {
+        Modifier
+    }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(
-                if (isActive) {
-                    MaterialTheme.colorScheme.surfaceVariant
+            .background(rowBg)
+            .then(selectionSemantics)
+            .combinedClickable(
+                onClick = {
+                    if (isSelectionMode) {
+                        onToggleSelect?.invoke()
+                    } else {
+                        onPlay()
+                    }
+                },
+                onLongClick = if (!isSelectionMode && onLongPressSelect != null) {
+                    {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongPressSelect()
+                    }
                 } else {
-                    Color.Transparent
+                    null
                 },
             )
-            .clickable(onClick = onPlay)
-            .padding(start = 16.dp, end = 2.dp, top = 9.dp, bottom = 9.dp),
+            .padding(
+                start = if (isSelectionMode) 4.dp else 16.dp,
+                end = if (isSelectionMode) 16.dp else 2.dp,
+                top = 9.dp,
+                bottom = 9.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (isSelectionMode) {
+            Checkbox(
+                checked = isSelected,
+                onCheckedChange = null,
+                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+            )
+        }
         if (showTrackNumber) {
             Text(
                 text = track.trackNumberLabel.ifEmpty { "·" },
@@ -267,67 +321,69 @@ internal fun TrackListRow(
             )
         }
 
-        IconButton(
-            onClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onToggleFavorite(track)
-            },
-            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-        ) {
-            Icon(
-                imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                contentDescription = if (isFavorite) "Remove ${track.title} from favorites" else "Add ${track.title} to favorites",
-                tint = if (isFavorite) MaterialTheme.colorScheme.primary else TextMuted,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-
-        Box {
+        if (!isSelectionMode) {
             IconButton(
-                onClick = { menuExpanded = true },
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleFavorite(track)
+                },
                 modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Filled.MoreVert,
-                    contentDescription = "More actions for ${track.title}",
-                    tint = TextMuted,
+                    imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                    contentDescription = if (isFavorite) "Remove ${track.title} from favorites" else "Add ${track.title} to favorites",
+                    tint = if (isFavorite) MaterialTheme.colorScheme.primary else TextMuted,
                     modifier = Modifier.size(20.dp),
                 )
             }
-            // Only compose DropdownMenu popup state when explicitly opened.
-            if (menuExpanded) {
-                DropdownMenu(
-                    expanded = true,
-                    onDismissRequest = { menuExpanded = false },
+
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                 ) {
-                    DropdownMenuItem(
-                        text = { Text("Add to Playlist") },
-                        onClick = {
-                            menuExpanded = false
-                            onAddToPlaylist(track)
-                        },
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = "More actions for ${track.title}",
+                        tint = TextMuted,
+                        modifier = Modifier.size(20.dp),
                     )
-                    DropdownMenuItem(
-                        text = { Text("Play Next") },
-                        onClick = {
-                            menuExpanded = false
-                            onEnqueueNext(track)
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Add to Queue") },
-                        onClick = {
-                            menuExpanded = false
-                            onEnqueueTrack(track)
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Track Info") },
-                        onClick = {
-                            menuExpanded = false
-                            onShowTrackInfo(track)
-                        },
-                    )
+                }
+                // Only compose DropdownMenu popup state when explicitly opened.
+                if (menuExpanded) {
+                    DropdownMenu(
+                        expanded = true,
+                        onDismissRequest = { menuExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Add to Playlist") },
+                            onClick = {
+                                menuExpanded = false
+                                onAddToPlaylist(track)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Play Next") },
+                            onClick = {
+                                menuExpanded = false
+                                onEnqueueNext(track)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Add to Queue") },
+                            onClick = {
+                                menuExpanded = false
+                                onEnqueueTrack(track)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Track Info") },
+                            onClick = {
+                                menuExpanded = false
+                                onShowTrackInfo(track)
+                            },
+                        )
+                    }
                 }
             }
         }

@@ -83,7 +83,7 @@ internal const val NOW_PLAYING_SQUARE_ARTWORK_TEST_TAG = "now_playing_square_art
 
 internal fun extractAlbumPaletteFromBitmap(bitmap: Bitmap?): IntArray {
     val validBitmap = bitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
-        ?: return AlbumPaletteExtractor.FALLBACK_STUDIO_PALETTE
+        ?: return AlbumPaletteExtractor.FALLBACK_STUDIO_PALETTE_4
     return runCatching {
         val readableBitmap = if (validBitmap.config == Bitmap.Config.HARDWARE) {
             validBitmap.copy(Bitmap.Config.ARGB_8888, false)
@@ -95,11 +95,11 @@ internal fun extractAlbumPaletteFromBitmap(bitmap: Bitmap?): IntArray {
             val h = readableBitmap.height
             val pixels = IntArray(w * h)
             readableBitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-            AlbumPaletteExtractor.extractAccentPalette(pixels, w, h)
+            AlbumPaletteExtractor.extractSpectrumPalette(pixels, w, h)
         } finally {
             if (readableBitmap !== validBitmap) readableBitmap.recycle()
         }
-    }.getOrDefault(AlbumPaletteExtractor.FALLBACK_STUDIO_PALETTE)
+    }.getOrDefault(AlbumPaletteExtractor.FALLBACK_STUDIO_PALETTE_4)
 }
 
 @Composable
@@ -110,9 +110,13 @@ internal fun SwipeableSquareArtwork(
     onNext: () -> Unit,
     artworkSize: androidx.compose.ui.unit.Dp = 272.dp,
     onBoundsInRootChanged: (Rect) -> Unit = {},
+    onBackCoverVisibilityChanged: (Boolean) -> Unit = {},
 ) {
     DisposableEffect(Unit) {
-        onDispose { onBoundsInRootChanged(Rect.Zero) }
+        onDispose {
+            onBoundsInRootChanged(Rect.Zero)
+            onBackCoverVisibilityChanged(false)
+        }
     }
     val swipeThresholdPx = with(LocalDensity.current) { 76.dp.toPx() }
     var artworkDragOffsetPx by remember(track.uriString) { mutableFloatStateOf(0f) }
@@ -141,6 +145,10 @@ internal fun SwipeableSquareArtwork(
     val currentBackBitmap = backCoverBitmap
     val backImageBitmap = remember(currentBackBitmap) {
         if (currentBackBitmap != null && !currentBackBitmap.isRecycled) currentBackBitmap.asImageBitmap() else null
+    }
+    val isBackCoverDisplayed = showBackCover && backImageBitmap != null
+    LaunchedEffect(track.uriString, isBackCoverDisplayed) {
+        onBackCoverVisibilityChanged(isBackCoverDisplayed)
     }
 
     Box(

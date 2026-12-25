@@ -182,7 +182,12 @@ internal fun LibraryTabRow(selectedTab: LibraryTab, onSelectTab: (LibraryTab) ->
 }
 
 @Composable
-internal fun SubtleListSortHeaderRow(countLabel: String, sortLabel: String, onOpenSort: () -> Unit) {
+internal fun SubtleListSortHeaderRow(
+    countLabel: String,
+    sortLabel: String,
+    onOpenSort: () -> Unit,
+    onEnterSelectionMode: (() -> Unit)? = null,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -199,6 +204,9 @@ internal fun SubtleListSortHeaderRow(countLabel: String, sortLabel: String, onOp
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        if (onEnterSelectionMode != null) {
+            InlineSelectTriggerButton(onClick = onEnterSelectionMode)
+        }
         InlineSortTriggerButton(label = sortLabel, onClick = onOpenSort)
     }
     HorizontalDivider(
@@ -265,6 +273,7 @@ internal fun CompactSearchBarRow(
     onQueryChange: (String) -> Unit,
     onRefresh: () -> Unit,
     onOpenSort: () -> Unit,
+    onEnterSelectionMode: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
@@ -364,6 +373,9 @@ internal fun CompactSearchBarRow(
                     .weight(1f)
                     .padding(horizontal = 2.dp),
             )
+            if (onEnterSelectionMode != null) {
+                InlineSelectTriggerButton(onClick = onEnterSelectionMode)
+            }
             InlineSortTriggerButton(label = sortLabel, onClick = onOpenSort)
         }
     }

@@ -52,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -80,6 +81,8 @@ import com.cangkir.bitperfectplayer.ui.SleepTimerBottomSheet
 import com.cangkir.bitperfectplayer.ui.SleepTimerTopBarButton
 import com.cangkir.bitperfectplayer.ui.WindowLayoutMetrics
 import com.cangkir.bitperfectplayer.ui.theme.AmberIndicated
+import com.cangkir.bitperfectplayer.ui.theme.AmbientNowPlayingGlow
+import com.cangkir.bitperfectplayer.ui.theme.CoverThemeColorCache
 import com.cangkir.bitperfectplayer.ui.theme.EmeraldSafe
 import com.cangkir.bitperfectplayer.ui.theme.TextMuted
 import kotlinx.coroutines.Dispatchers
@@ -127,6 +130,8 @@ fun NowPlayingScreen(
     onOpenLyrics: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     isPageActive: Boolean = true,
+    coverThemeColorCache: CoverThemeColorCache? = null,
+    onBackCoverVisibilityChanged: (Boolean) -> Unit = {},
 ) {
     val track = playbackState.activeTrack
     val safetyState = playbackState.engineState.safetyState
@@ -156,16 +161,40 @@ fun NowPlayingScreen(
         }
     }
 
-    // Async local cover-art accent extraction strictly on Dispatchers.Default when Album style is selected.
-    var albumSpectrumPalette by remember(track?.uriString) {
-        mutableStateOf(AlbumPaletteExtractor.FALLBACK_STUDIO_PALETTE)
+    var isBackCoverVisible by remember(track?.uriString, artworkStyle) { mutableStateOf(false) }
+    val latestOnBackCoverVisibilityChanged by rememberUpdatedState(onBackCoverVisibilityChanged)
+    val handleBackCoverVisibilityChanged: (Boolean) -> Unit = remember(track?.uriString, artworkStyle) {
+        { visible ->
+            isBackCoverVisible = visible
+            latestOnBackCoverVisibilityChanged(visible)
+        }
     }
-    LaunchedEffect(track?.uriString, spectrumVisualizerEnabled, spectrumColorStyle) {
+
+    // Unified 4-slot OKLCH spectrum palette ([low, mid, high, highlightPeak]) reusing CoverThemeColorCache off-main.
+    var albumSpectrumPalette by remember(track?.uriString) {
+        mutableStateOf(AlbumPaletteExtractor.FALLBACK_STUDIO_PALETTE_4)
+    }
+    LaunchedEffect(
+        track?.uriString,
+        artworkStyle,
+        isBackCoverVisible,
+        spectrumVisualizerEnabled,
+        spectrumColorStyle,
+        coverThemeColorCache,
+    ) {
         if (track == null || !spectrumVisualizerEnabled || spectrumColorStyle != SpectrumColorStyle.ALBUM_ADAPTIVE) {
             return@LaunchedEffect
         }
-        val bitmap = albumArtworkLoader.loadArtwork(track, AlbumArtworkLoader.THUMBNAIL_SIZE_PX)
-        albumSpectrumPalette = withContext(Dispatchers.Default) { extractAlbumPaletteFromBitmap(bitmap) }
+        albumSpectrumPalette = if (coverThemeColorCache != null) {
+            coverThemeColorCache.resolveSpectrumPalette(
+                track = track,
+                artworkStyle = artworkStyle,
+                isBackCoverVisible = isBackCoverVisible,
+            )
+        } else {
+            val bitmap = albumArtworkLoader.loadArtwork(track, AlbumArtworkLoader.THUMBNAIL_SIZE_PX)
+            withContext(Dispatchers.Default) { extractAlbumPaletteFromBitmap(bitmap) }
+        }
     }
 
     var showAudioModeSheet by remember { mutableStateOf(false) }
@@ -390,6 +419,7 @@ fun NowPlayingScreen(
                                     onBeginTurntableScratch = onBeginTurntableScratch,
                                     onUpdateTurntableScratchRate = onUpdateTurntableScratchRate,
                                     onEndTurntableScratch = onEndTurntableScratch,
+                                    onBackCoverVisibilityChanged = handleBackCoverVisibilityChanged,
                                 )
                             }
                             Column(
@@ -457,6 +487,7 @@ fun NowPlayingScreen(
                             onBeginTurntableScratch = onBeginTurntableScratch,
                             onUpdateTurntableScratchRate = onUpdateTurntableScratchRate,
                             onEndTurntableScratch = onEndTurntableScratch,
+                            onBackCoverVisibilityChanged = handleBackCoverVisibilityChanged,
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                         NowPlayingTrackControlsSection(
@@ -536,6 +567,7 @@ private fun NowPlayingHeroCenterpiece(
     onBeginTurntableScratch: () -> Boolean,
     onUpdateTurntableScratchRate: (Float) -> Unit,
     onEndTurntableScratch: (Long?) -> Unit,
+    onBackCoverVisibilityChanged: (Boolean) -> Unit = {},
 ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         when (artworkStyle) {
@@ -548,18 +580,44 @@ private fun NowPlayingHeroCenterpiece(
                     swipeExclusionBounds.vinylDiscCenterInRoot = rect.center
                     swipeExclusionBounds.vinylDiscRadiusPx = minOf(rect.width, rect.height) / 2f
                 }
-                if (spectrumVisualizerEnabled) {
-                    RadialSpectrumRing(
-                        isEnabled = true,
-                        isPlaying = isPlaying,
-                        sampleSpectrumWindow = onSampleSpectrumWindow,
-                        containerDiameter = discContainerDiameter,
-                        vinylDiameter = vinylDiscDiameter,
-                        colorStyle = spectrumColorStyle,
-                        sparksEnabled = spectrumSparksEnabled,
-                        albumPalette = albumSpectrumPalette,
-                        trackKey = track.uriString,
-                    ) {
+                Box(contentAlignment = Alignment.Center) {
+                    AmbientNowPlayingGlow(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .graphicsLayer {
+                                scaleX = 1.24f
+                                scaleY = 1.24f
+                            },
+                    )
+                    if (spectrumVisualizerEnabled) {
+                        RadialSpectrumRing(
+                            isEnabled = true,
+                            isPlaying = isPlaying,
+                            sampleSpectrumWindow = onSampleSpectrumWindow,
+                            containerDiameter = discContainerDiameter,
+                            vinylDiameter = vinylDiscDiameter,
+                            colorStyle = spectrumColorStyle,
+                            sparksEnabled = spectrumSparksEnabled,
+                            albumPalette = albumSpectrumPalette,
+                            trackKey = track.uriString,
+                        ) {
+                            InteractiveVinylDisc(
+                                track = track,
+                                isPlaying = isPlaying,
+                                isSafeMode = isSafeMode,
+                                durationMs = durationMs,
+                                playbackPositionMsFlow = playbackPositionMsFlow,
+                                scrubPreviewMsState = vinylScrubPreviewMs,
+                                albumArtworkLoader = albumArtworkLoader,
+                                onSeekTo = onSeekTo,
+                                modifier = vinylBoundsModifier,
+                                discDiameter = vinylDiscDiameter,
+                                onBeginTurntableScratch = onBeginTurntableScratch,
+                                onUpdateTurntableScratchRate = onUpdateTurntableScratchRate,
+                                onEndTurntableScratch = onEndTurntableScratch,
+                            )
+                        }
+                    } else {
                         InteractiveVinylDisc(
                             track = track,
                             isPlaying = isPlaying,
@@ -576,33 +634,28 @@ private fun NowPlayingHeroCenterpiece(
                             onEndTurntableScratch = onEndTurntableScratch,
                         )
                     }
-                } else {
-                    InteractiveVinylDisc(
-                        track = track,
-                        isPlaying = isPlaying,
-                        isSafeMode = isSafeMode,
-                        durationMs = durationMs,
-                        playbackPositionMsFlow = playbackPositionMsFlow,
-                        scrubPreviewMsState = vinylScrubPreviewMs,
-                        albumArtworkLoader = albumArtworkLoader,
-                        onSeekTo = onSeekTo,
-                        modifier = vinylBoundsModifier,
-                        discDiameter = vinylDiscDiameter,
-                        onBeginTurntableScratch = onBeginTurntableScratch,
-                        onUpdateTurntableScratchRate = onUpdateTurntableScratchRate,
-                        onEndTurntableScratch = onEndTurntableScratch,
-                    )
                 }
             }
             NowPlayingArtworkStyle.SQUARE_COVER -> {
-                SwipeableSquareArtwork(
-                    track = track,
-                    albumArtworkLoader = albumArtworkLoader,
-                    onPrevious = onPrevious,
-                    onNext = onNext,
-                    artworkSize = squareArtworkSize,
-                    onBoundsInRootChanged = { swipeExclusionBounds.squareArtworkRectInRoot = it },
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    AmbientNowPlayingGlow(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .graphicsLayer {
+                                scaleX = 1.22f
+                                scaleY = 1.22f
+                            },
+                    )
+                    SwipeableSquareArtwork(
+                        track = track,
+                        albumArtworkLoader = albumArtworkLoader,
+                        onPrevious = onPrevious,
+                        onNext = onNext,
+                        artworkSize = squareArtworkSize,
+                        onBoundsInRootChanged = { swipeExclusionBounds.squareArtworkRectInRoot = it },
+                        onBackCoverVisibilityChanged = onBackCoverVisibilityChanged,
+                    )
+                }
                 if (spectrumVisualizerEnabled) {
                     Spacer(modifier = Modifier.height(8.dp))
                     CompactSpectrumBarStrip(

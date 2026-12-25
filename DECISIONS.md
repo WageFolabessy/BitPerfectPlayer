@@ -712,5 +712,192 @@ This file records autonomous architectural, dependency, and environment decision
   - Isolates package ID, app drawer label, Room/DataStore app sandboxes, and every merged `ContentProvider` authority between `release` (`com.cangkir.bitperfectplayer`) and `debug` (`com.cangkir.bitperfectplayer.debug`) with zero impact on production `release` builds.
 - **Rejected Alternatives:** Signing local debug builds with the release keystore in source control (security risk and leaves only one app slot on device); creating a separate product flavor when Gradle's built-in `buildTypes.debug` `applicationIdSuffix` already handles clean side-by-side isolation.
 
+---
+
+## `D13.1` — `feat/v1.4` Architectural Anti-Gaming Guardrails & Real-Device Audio Robustness (USB Flapping Deduplication, Bounded Play Settle/Abort Guard, Urgent Audio Priority & Safe Speaker Headroom) (2026-11-25)
+- **Context:**
+  - Review of 24-hour real-device POCO F4 `v1.3` release diagnostic logs (`audio_pipeline.txt`, `performance.txt`) revealed three runtime issues on loose/churning USB-C connections and background speaker playback:
+    1. Rapid 1–5 ms `USB_ATTACHED_EARLY` / `USB_DETACHED_EARLY` bounce bursts while already `PAUSED` in `SAFE_VOLUME_MODE` repeatedly emitted `AUTO_PAUSE` alerts, `AUTO_PAUSE_LATENCY` entries, and UI diagnostic churn.
+    2. Tapping Play mid-USB-flapping blocked `controlExecutor` inside `AudioTrack.play()` (`513 ms`–`3,101 ms`), starving subsequent safety `AUTO_PAUSE` tasks for `~168 ms`.
+    3. Occasional `409–601 ms` `AUDIOTRACK_WRITE_STALL` events appeared under standard `THREAD_PRIORITY_AUDIO` and minimum internal-speaker buffer margins.
+  - Additionally, `AGENTS.md` lacked explicit rules barring artificial `detekt` limit gaming or blanket rule suppression.
+- **Decision:**
+  1. **Anti-Gaming Guardrails ([`AGENTS.md`](AGENTS.md)):** Added Section 5 forbidding artificial `detekt` workarounds (extension-function dumping, widening visibility), rule disabling/baselines/blanket `@Suppress`, and dumping new state into monoliths.
+  2. **Paused Safe-Mode Route Deduplication & Play-Resume Settle/Abort Guard ([`UsbRouteStabilityPolicy.kt`](app/src/main/java/com/cangkir/bitperfectplayer/audio/UsbRouteStabilityPolicy.kt), [`AudioRouteAndMixerManager.kt`](app/src/main/java/com/cangkir/bitperfectplayer/audio/AudioRouteAndMixerManager.kt), [`AudioOutputEngine.kt`](app/src/main/java/com/cangkir/bitperfectplayer/audio/AudioOutputEngine.kt)):**
+     - Pure-Kotlin `UsbRouteStabilityPolicy` + `UsbRouteStabilityTracker` (`0` `android.*` imports) silently refresh route metadata, clear stale preferred mixer attributes asynchronously, and coalesce (`120 ms`) UI diagnostics whenever `PAUSED`/`IDLE` in `SAFE_VOLUME_MODE` with no pending safety warning, while preserving unconditional `FULL_SAFETY_AUTO_PAUSE` whenever playing, starting playback, holding a safety dialog, or in `BIT_PERFECT_OPT_IN`.
+     - `evaluatePlayResume` defers Play across active attach/detach bounce storms (`450 ms` settle window, `900 ms` bounded budget -> `ABORT_ROUTE_UNSTABLE` fail-fast; single clean plugs/unplugs proceed in `0 ms`), and `PlayResumeAbortGuard` immediately invalidates in-flight `AudioTrack.play()` / track reloads from any thread without waiting behind `controlExecutor`.
+  3. **Audio Scheduling & Speaker Headroom ([`PcmStreamRules.kt`](app/src/main/java/com/cangkir/bitperfectplayer/audio/PcmStreamRules.kt), [`AudioTrackWriter.kt`](app/src/main/java/com/cangkir/bitperfectplayer/audio/AudioTrackWriter.kt)):**
+     - Elevated `BitPerfectAudioThread` to `Process.THREAD_PRIORITY_URGENT_AUDIO` (with safe fallback to `THREAD_PRIORITY_AUDIO`) and added a Safe-Mode internal-speaker-only `max(3x minBuf, 160 ms)` frame-aligned `AudioTrack` headroom floor (leaving USB and Bit-Perfect paths untouched).
+- **Rationale:**
+  - Eliminates noisy paused-state `AUTO_PAUSE` spam, prevents blocked HAL `play()` calls from bypassing or delaying immediate pause state, and reduces background scheduling stalls without weakening hearing safety or touching USB/Bit-Perfect timing.
+- **Rejected Alternatives:** Suppressing `AUTO_PAUSE` globally across modes or on single disconnects (unsafe in `BIT_PERFECT_OPT_IN` or during active playback/start); enlarging USB or Bit-Perfect buffers (increases DAC latency and alters verified Bit-Perfect stream sizing); spawning a separate unsynchronized binder executor for `AudioTrack.play()` (introduces unsafe concurrent `AudioTrack` state transitions).
+
+---
+
+## `D13.2` — Chronological `Release Year` Track Sort & Default for `Artist Detail` (`RELEASE_YEAR ↑`) (2026-11-25)
+- **Context:**
+  - `ArtistDetailView` displayed its horizontal `Albums` carousel oldest-first by consensus release year (`ArtistDetailHelper.ARTIST_ALBUM_COMPARATOR`), while `TrackSortScope.ARTIST_DETAIL` defaulted to alphabetical `ALBUM ↑`, creating a visual and `Play All` ordering mismatch between the carousel and `TRACKS` list directly below it.
+- **Decision:**
+  1. **New `TrackSortOption.RELEASE_YEAR` (`"Release Year"`, `"Year ↑"` / `"Year ↓"`) in [`LibrarySortPolicy.kt`](app/src/main/java/com/cangkir/bitperfectplayer/library/LibrarySortPolicy.kt):**
+     - Placed at the top of `TrackSortScope.ARTIST_DETAIL.availableOptions` above `"Album"`, and promoted to `TrackSortScope.ARTIST_DETAIL.defaultSpec` (`SortDirection.ASC`).
+     - Groups artist tracks by trimmed album name, computes consensus release year (`1900..2100`, undated albums always last in both `ASC` and `DESC`, album-name A–Z tie-breaker), orders dated albums oldest-first (`ASC`) or newest-first (`DESC`), and **always** keeps intra-album tracks in natural listening order (`discNumber ASC -> trackNumber ASC -> natural fileName -> title`).
+     - Kept `TrackSortOption.ALBUM` strictly alphabetical (`A–Z` / `Z–A`), kept persisted user sort overrides intact via `UserPreferencesRepository`, and normalized album trimming in [`ArtistDetailHelper.kt`](app/src/main/java/com/cangkir/bitperfectplayer/library/ArtistDetailHelper.kt).
+- **Rationale:**
+  - Matches `ArtistDetailView`'s `Albums` carousel 1:1 out of the box and ensures `Play All` plays albums chronologically from Track `1..N` even when browsing newest-first (`Year ↓`), without disturbing explicit `"Album"` alphabetical sorting.
+- **Rejected Alternatives:** Silently redefining `"Album"` sort to ignore alphabetical album names (breaks user expectation when explicitly picking `"Album"`); reversing intra-album track order (`10..1`) under `Year ↓` (unusable for sequential album listening).
+
+---
+
+## `D13.3` — Decouple `MainViewModel` From `AppContainer` Into Interface-Backed Coordinators (2026-11-25)
+- **Context:**
+  - `MainViewModel` previously accepted `internal val container: AppContainer` directly, bypassed `detekt`'s `TooManyFunctions` class limit via top-level `MainViewModel.*` extension functions (`dismissActiveSession`, `createPlaylistAndAddTrack`, `addTrackToPlaylist`, `removePlaylistEntry`), used `@Suppress("UNCHECKED_CAST")` in `MainViewModel.factory`, and had zero isolated unit tests.
+- **Decision:**
+  1. **Narrow Domain Interfaces:** Introduced explicit interfaces across playback (`PlaybackTransportControl`, `PlaybackAudioControl`), library/playlists/metadata (`LibraryRepository`, `PlaylistStore`, `ArtistPhotoStorage`, `TrackDetailsLoader`), preferences/backups (`UserPreferencesStore`, `LocalBackupStore`), lyrics (`LyricsStore`), diagnostics (`DiagnosticLogControl`, `DiagnosticLogExporterContract`), and dynamic themes (`CoverThemeResolver`), implemented directly by the existing production classes.
+  2. **Cohesive Coordinators & UI Asset Split:** Extracted [`UiSnackbarController.kt`](app/src/main/java/com/cangkir/bitperfectplayer/ui/UiSnackbarController.kt), [`PlaylistUiCoordinator.kt`](app/src/main/java/com/cangkir/bitperfectplayer/ui/PlaylistUiCoordinator.kt), [`SettingsAndBackupCoordinator.kt`](app/src/main/java/com/cangkir/bitperfectplayer/ui/SettingsAndBackupCoordinator.kt), and [`LibraryAndLyricsCoordinator.kt`](app/src/main/java/com/cangkir/bitperfectplayer/ui/LibraryAndLyricsCoordinator.kt) (owning track search filtering used by `LibraryScreen`), and moved Compose visual assets (`AlbumArtworkLoader`, `ArtistPhotoStore`, `CoverThemeColorCache`) into [`MainUiVisualAssets.kt`](app/src/main/java/com/cangkir/bitperfectplayer/ui/MainUiVisualAssets.kt).
+  3. **Manual-DI `MainViewModel.Factory` & Pure-JVM Tests:** Removed `AppContainer` and extension workarounds from [`MainViewModel.kt`](app/src/main/java/com/cangkir/bitperfectplayer/ui/MainViewModel.kt), folded `dismissActiveSession()` back onto `MainViewModel`, used `modelClass.cast(instance)!!` in `MainViewModel.Factory` (zero `@Suppress`), wired concrete instances in `AppContainer.createMainViewModelFactory()`, and proved ViewModel + coordinator behavior without Robolectric in [`MainViewModelAndCoordinatorsTest.kt`](app/src/test/java/com/cangkir/bitperfectplayer/ui/MainViewModelAndCoordinatorsTest.kt).
+- **Rationale:**
+  - Keeps manual dependency injection zero-overhead (`0` external DI frameworks/KSP codegen), satisfies `detekt` structural limits genuinely through clean ownership boundaries, decouples Compose rendering assets from presentation state, and enables fast pure-JVM tests.
+- **Rejected Alternatives:** Adding Hilt or Koin DI frameworks (unnecessary dependency/build overhead for a small local manual-DI app); widening `detekt` thresholds or suppression rules to leave monolith functions intact.
+
+---
+
+## `D13.4` — Pragmatic `AudioOutputEngine` Modularization, `LargeClass` Re-Activation, Deterministic JVM Audio Coordination Tests, & `androidTest` Smoke Suite (2026-11-26)
+- **Context:**
+  - `AudioOutputEngine.kt` had grown to `2,273` lines (`loadTrackLocked` at `127` lines), directly coupling Android `AudioTrack` / `MediaCodecAudioDecoder` / `AudioRouteAndMixerManager` creation into its orchestration state machine, while `LargeClass` was globally disabled in `config/detekt/detekt.yml` and `app/src/androidTest/` had zero instrumentation tests despite declaring AndroidX instrumentation dependencies in `app/build.gradle.kts`.
+- **Decision:**
+  1. **Cohesive Internal Collaborators Preserving Single-Lock Concurrency:**
+     - Preserved the exact single-lock `engineLock` + `loadGeneration` + `PlayResumeAbortGuard` + `PlaybackCommandCoalescer` discipline (zero new nested locks, 100% unchanged public `AudioOutputEngine` constructor and API surface) while extracting:
+       - [`AudioEngineSeams.kt`](app/src/main/java/com/cangkir/bitperfectplayer/audio/AudioEngineSeams.kt): thin internal `AudioOutputSink` (`AndroidAudioOutputSink`), `AudioOutputSinkFactory`, `AudioSpectrumTap`, `PcmDecoderFactory` (`AndroidPcmDecoderFactory`), `AudioRouteControl` (implemented by `AudioRouteAndMixerManager`), `EngineClock`, and `EngineCallbackDispatcher` seams.
+       - [`TrackLoadCoordinator.kt`](app/src/main/java/com/cangkir/bitperfectplayer/audio/TrackLoadCoordinator.kt): owns staged preload handoff and decomposes `loadTrackLocked` (`127` lines) into focused `< 60`-line steps (`resolveDecoderAndReplayGainLocked`, `openDecoderForTrackLocked`, `createSinkForDecoderLocked`, `activateLoadedTrackLocked`, `startLoadedTrackIfAutoPlayLocked`, `retryStartWithRebuiltSinkLocked`).
+       - [`AudioSafetyReconfigureHandler.kt`](app/src/main/java/com/cangkir/bitperfectplayer/audio/AudioSafetyReconfigureHandler.kt): owns `AUTO_PAUSE`, `MODE_CHANGED_TO_SAFE`, `MODE_CHANGED_TO_BIT_PERFECT`, and paused Safe-Mode route refresh execution under `AudioOutputEngine`'s lock.
+       - [`DeferredPlayScheduler.kt`](app/src/main/java/com/cangkir/bitperfectplayer/audio/DeferredPlayScheduler.kt): consolidates `PlayResumeAbortGuard`, bounded USB flapping play-deferral, and coalesced diagnostics scheduling.
+       - [`PlaybackPositionTracker.kt`](app/src/main/java/com/cangkir/bitperfectplayer/audio/PlaybackPositionTracker.kt) (pure Kotlin, `0` `android.*` imports) and [`EnginePlaybackMetrics.kt`](app/src/main/java/com/cangkir/bitperfectplayer/audio/EnginePlaybackMetrics.kt): own head-position / async-flush reconciliation / `ROUTE_HEAD_REBASE` / active-play-time math and structured latency/underrun/lifecycle telemetry.
+     - Updated [`AudioTrackWriter.kt`](app/src/main/java/com/cangkir/bitperfectplayer/audio/AudioTrackWriter.kt), [`GaplessPreloadController.kt`](app/src/main/java/com/cangkir/bitperfectplayer/audio/GaplessPreloadController.kt), and [`TurntableScratchRunner.kt`](app/src/main/java/com/cangkir/bitperfectplayer/audio/TurntableScratchRunner.kt) to operate over the thin seams, reducing [`AudioOutputEngine.kt`](app/src/main/java/com/cangkir/bitperfectplayer/audio/AudioOutputEngine.kt) from `2,273` lines to `1,515` lines (`-758` lines / `-33.3%`).
+  2. **Re-Enabled `LargeClass` in [`config/detekt/detekt.yml`](config/detekt/detekt.yml):**
+     - Enabled `LargeClass` (`active: true`, `allowedLines: 1550`, excluding `**/test/**` and `**/androidTest/**` matching `FunctionNaming`) — calibrated honestly just above untouched `AudioRouteAndMixerManager` (`1,541` lines) with zero baseline suppressions or blanket `@Suppress`.
+  3. **Deterministic JVM Audio Coordination Tests:**
+     - Added pure-Kotlin [`PlaybackPositionTrackerTest.kt`](app/src/test/java/com/cangkir/bitperfectplayer/audio/PlaybackPositionTrackerTest.kt) (`6 / 6`) and Robolectric fake-seam [`AudioOutputEngineCoordinationTest.kt`](app/src/test/java/com/cangkir/bitperfectplayer/audio/AudioOutputEngineCoordinationTest.kt) (`5 / 5`) covering burst track switches with zero decoder/sink leaks, `PAUSE_IN_PLACE_KEEP_TRACK` + `ROUTE_HEAD_REBASE` continuity across HAL head reset, `AUTO_PAUSE` superseding an in-flight `play()` + clearing preferred mixer attributes, gapless `SEAMLESS_REUSE` vs format-mismatch `DRAIN_AND_REBUILD`, and Safe-Mode ReplayGain scaling vs unconditional `1.0f` bit-identical bypass in `BIT_PERFECT_OPT_IN`.
+  4. **Focused `app/src/androidTest/` Instrumentation Smoke Suite (Zero New Dependencies):**
+     - Added [`AppLaunchAndPrivacyManifestTest.kt`](app/src/androidTest/java/com/cangkir/bitperfectplayer/AppLaunchAndPrivacyManifestTest.kt), [`RoomDatabaseDeviceMigrationTest.kt`](app/src/androidTest/java/com/cangkir/bitperfectplayer/RoomDatabaseDeviceMigrationTest.kt), and [`AudioPipelineSmokeInstrumentedTest.kt`](app/src/androidTest/java/com/cangkir/bitperfectplayer/AudioPipelineSmokeInstrumentedTest.kt) using only already-declared AndroidX test dependencies, verified cleanly via `./gradlew assembleDebugAndroidTest` (`0` warnings; physical execution on POCO F4 via `connectedDebugAndroidTest` remains pending hardware).
+- **Rationale:**
+  - Lowers concurrency/maintenance risk in the core playback engine without destabilizing hardware-verified POCO F4 Safe-Mode/Bit-Perfect/USB hot-plug behavior, replaces manual untested orchestration paths with deterministic JVM coordination tests, and activates real on-device instrumentation smoke coverage with zero extra dependencies or permissions.
+- **Rejected Alternatives:** Rewriting `AudioOutputEngine` onto coroutine actors/channels (high regression risk on real-device HyperOS USB HAL blocking semantics); introducing MockK/Mockito or Espresso IdlingResource dependencies (unnecessary external dependencies when thin internal interfaces enable faster, deterministic fakes); keeping `LargeClass` disabled globally (invites renewed monolith creep).
+
+
+
+
+
+
+
+
+---
+
+## `D13.5` — Pure-Kotlin OKLCH Multi-Color Extraction Engine, Context-Aware 4-Slot Artwork Palette System, & Unified Spectrum Triad Pipeline (2026-11-26)
+- **Context:**
+  - Dynamic Cover Theme previously relied on a 1D 36-bucket HSL single-hue histogram in `CoverThemePaletteGenerator.kt` (tinting all UI roles from one dominant hue) and a separate duplicated 1D 24-bucket HSL histogram in `SpectrumVisualDsp.kt` (`AlbumPaletteExtractor`), while `CoverThemeColorCache` cached only `FRONT_COVER` tokens rather than perceptual multi-color palettes keyed per displayed artwork metadata slot (`FRONT_COVER`, `BACK_COVER`, `DISC`, `ARTIST`).
+- **Decision:**
+  1. **Zero-Dependency Perceptual OKLCH Math (`ui/theme/OklchColorMath.kt`, pure Kotlin, `0` `android.*` / `androidx.*` imports):**
+     - Implemented exact `sRGB <-> Linear RGB <-> OKLab <-> OKLCH` conversions with 14-step hue-preserving chroma bisection for sRGB gamut clamping (`oklchToSrgbArgb`, `maxInGamutChroma`), plus WCAG 2.1 luminance/contrast solvers (`solveAccessibleDarkThemeAccent`, `solveAccessibleLightText`) with hue-aware lightness bounds so deep blues/violets stay saturated cobalt/violet instead of washing out to chalky pastels and yellows/golds stay luminous warm gold instead of turning muddy olive.
+  2. **Deterministic Center-Weighted OKLab K-Means++ Clustering (`ui/theme/ArtworkPaletteExtractor.kt` + `ui/theme/CoverThemePaletteGenerator.kt`, pure Kotlin):**
+     - Replaced the 1D HSL single-hue histogram with deterministic, seeded, center-weighted OKLab K-Means++ (`k = 5`, `<= 12` iterations on `<= 48x48` pixels, off-main on `Dispatchers.Default`).
+     - Added spatial center weighting (`0.40..1.0`) plus population-dominant primary scoring (`populationShare^0.75`) so tiny neon corner badges/stickers cannot hijack the dominant artwork theme while genuine secondary (`>= 28 deg` hue separation, `>= 4%` share) and tertiary (`>= 36 deg` separation) chromatic clusters produce true multi-color `ArtworkColorPalette` harmony (`canvasTint`, `primaryAccent`, `secondaryAccent`, `highlightPeak`, atmospheric glow stops, and 3-stop OLED spectrum triad).
+     - Added `DynamicThemeIntensity` (`SUBTLE`, `VIBRANT`) and enriched `DynamicThemeTokens` (`typealias BitPerfectDynamicTokens = DynamicThemeTokens`) while keeping all semantic diagnostic tokens (`EmeraldSafe`, `AmberIndicated`, `CoralWarning`) strictly untouched and enforcing WCAG 2.1 contrast (`>= 4.5:1` accents, `>= 7.0:1` primary text, dark background luminance `< 0.05`) across all `0..360 deg` hue angles in both presets.
+  3. **Context-Aware 4-Slot Cache, Lazy Monochrome-Borrow Policy, & `DynamicThemeCoordinator`:**
+     - Extended [`CoverThemeResolver.kt`](app/src/main/java/com/cangkir/bitperfectplayer/ui/theme/CoverThemeResolver.kt) and upgraded [`CoverThemeColorCache.kt`](app/src/main/java/com/cangkir/bitperfectplayer/ui/theme/CoverThemeColorCache.kt) to key its bounded `LruCache` (`160` entries) by `ArtworkThemeCacheKey(sourceKey, EmbeddedArtworkSlot)` storing perceptual `ArtworkColorPalette?` downsampled to `<= 48x48` on `Dispatchers.Default` — switching `SUBTLE`/`VIBRANT` or reading spectrum triads never re-decodes bitmaps, and unrequested slots are never eagerly decoded.
+     - Extracted pure-Kotlin [`DynamicThemeCoordinator.kt`](app/src/main/java/com/cangkir/bitperfectplayer/ui/theme/DynamicThemeCoordinator.kt) (`DynamicThemeSlotPolicy` + reactive `DynamicThemeCoordinator`) out of `MainViewModel.kt`, implementing lazy monochrome borrow:
+       - `Vinyl Disc` mode -> `DISC` slot (lazily borrowing chromatic `FRONT_COVER` only if `DISC` is absent or monochrome; Monochrome Studio if both absent/monochrome),
+       - `Square Cover` mode -> `FRONT_COVER` by default (switching on-demand to `BACK_COVER` when flipped via `SwipeableSquareArtwork`, borrowing `FRONT_COVER` if `BACK_COVER` is monochrome, and resetting race-free by track URI on track skip),
+       - `Artist Detail` -> `ARTIST` slot (`CUSTOM_PHOTO` or `EMBEDDED_ARTIST`), lazily borrowing chromatic oldest-first album `FRONT_COVER` if monochrome/absent before falling back to Monochrome Studio,
+       - `Library` / `Album Detail` / `MiniPlayer` -> `FRONT_COVER`.
+  4. **Unified Spectrum Extractor (`audio/SpectrumVisualDsp.kt` + `ui/nowplaying/NowPlayingScreen.kt`):**
+     - Replaced the duplicated 24-bucket 1D HSL histogram inside `AlbumPaletteExtractor` with direct delegation to `ArtworkPaletteExtractor.extractPalette(...).toSpectrumTriad()`, and wired `NowPlayingScreen` (`SpectrumColorStyle.ALBUM_ADAPTIVE`) directly to `CoverThemeColorCache.resolveSpectrumTriad(track, artworkStyle, isBackCoverVisible)` so the visualizer shares the unified 4-slot OKLCH cache with zero redundant bitmap scans.
+- **Rationale:**
+  - Delivers perceptually faithful multi-color dynamic theming and spectrum accents across all 4 embedded/custom artwork slots with zero external libraries, zero network/storage permissions, strict off-main execution, and clean separation from `MainViewModel` (`AGENTS.md` Section 5).
+- **Rejected Alternatives:** Importing `androidx.palette:palette-ktx` (extra dependency + legacy RGB/HSL median-cut quantization lacking OKLCH chroma-bisection gamut preservation and 4-slot monochrome borrow); eagerly decoding all 4 artwork slots on track switch (wastes I/O and RAM on unviewed back covers/artist art); dumping dynamic theme slot state machine directly into `MainViewModel.kt` or `BitPerfectAppNav.kt`.
+
+---
+
+## `D13.6` — Persisted `DynamicThemeIntensity` (`VIBRANT` Default), GPU-Friendly Ambient Atmospheric Glow, & Multi-Color Frequency-Mapped Album Spectrum + Sparks (2026-11-26)
+- **Context:**
+  - With the OKLCH multi-color palette engine and 4-slot `DynamicThemeCoordinator` in place (`D13.5`), Dynamic Theme intensity needed DataStore persistence, backward-compatible local JSON backup support, an uncluttered conditional Settings control, GPU-safe ambient atmospheric glow layers for Now Playing and Artist Detail, and full 3-band + `highlightPeak` wiring into `Spectrum Style = Album` and `Kinetic Sparks`.
+- **Decision:**
+  1. **`DynamicThemeIntensity` Persistence & Backward-Compatible Local Backup (`VIBRANT` Default):**
+     - Persisted `dynamic_theme_intensity` in `UserPreferencesRepository` (DataStore) and `LocalBackupCodec` / `LocalBackupRepository` with default `DynamicThemeIntensity.VIBRANT` when Dynamic Theme is opted in so multi-color artwork accents are immediately rich while maintaining strict WCAG 2.1 contrast (`>= 4.5:1` accents, `>= 7.0:1` primary text, dark background luminance `< 0.05`), with 1-tap switching to `SUBTLE` for conservative matte surfaces.
+     - Kept `LocalBackupCodec.CURRENT_SCHEMA_VERSION = 1` and parsed `"dynamicThemeIntensity"` optionally via `DynamicThemeIntensity.fromStoredName(...)` so existing v1.0–v1.3 `.json` backups restore with 100% compatibility.
+     - Exposed a 2-segment `Theme Intensity` (`Subtle` | `Vibrant`) selector inside `Settings -> Display` directly below `Dynamic Theme` ONLY when `dynamicCoverThemeEnabled == true`.
+  2. **Animated Multi-Color Extended Theme & Zero-Blur Ambient Atmospheric Glow (`Theme.kt`, `AmbientAtmosphericGlow.kt`, `NowPlayingScreen.kt`, `ArtistDetailView.kt`):**
+     - Extended `BitPerfectPlayerTheme` with `300 ms`-animated `BitPerfectExtendedColors` (`highlightPeak`, `glowPrimary`, `glowSecondary`, `spectrumLow`, `spectrumMid`, `spectrumHigh`, `isDynamicActive`, `intensity`) via `LocalBitPerfectExtendedColors` while keeping semantic diagnostic tokens (`EmeraldSafe`, `AmberIndicated`, `CoralWarning`) strictly invariant.
+     - Added [`AmbientAtmosphericGlow.kt`](app/src/main/java/com/cangkir/bitperfectplayer/ui/theme/AmbientAtmosphericGlow.kt) (`AmbientNowPlayingGlow`, `AmbientArtistHeroWash`) backed by `Modifier.drawWithCache` + dual offset `Brush.radialGradient` shaders (zero `RenderEffect` blur, zero `BlurMaskFilter`, zero per-frame allocations at 120 Hz), strictly scoped behind `Vinyl Disc` / `Square Cover` and `ArtistHeroBanner` so metadata specs (`FLAC · 24-bit · 96,000 Hz`) and transport controls remain crisp over matte obsidian.
+     - Propagated `dynamicThemeIntensity` through `MainViewModel`, `BitPerfectAppNav`, `LibraryScreen` (Album Detail), `ArtistDetailView`, and `PlaylistsScreen`.
+  3. **Frequency-Mapped Multi-Color `Album` Spectrum & Per-Band `Kinetic Sparks` (`ArtworkPaletteExtractor.kt`, `SpectrumVisualDsp.kt`, `CoverThemeColorCache.kt`, `NowPlayingScreen.kt`):**
+     - Upgraded Album-Adaptive palettes to 4-stop `[spectrumLow, spectrumMid, spectrumHigh, highlightPeak]` (`ArtworkColorPalette.toSpectrumPalette()`, `CoverThemeColorCache.resolveSpectrumPalette(...)`) with backward-compatible 3-stop fallback: Bass (`0.0f`) -> `spectrumLow` (warm/3rd cluster), Mid (`0.5f`) -> `spectrumMid` (`primaryAccent`), Treble (`1.0f`) -> `spectrumHigh` (`secondaryAccent`), with high-amplitude bar peaks, tips, and beat-peak sparks blending smoothly toward `highlightPeak`.
+     - Passed beat-peak `energy` into `SpectrumColorMapper.resolveSparkColorArgb(...)` inside `KineticSparkPool.emitFromBands(...)` so every spark inherits the exact frequency-band color of its launching bin and shimmers toward `highlightPeak` with `0` heap allocations (`MAX_SPARKS = 64` preserved) across both `RadialSpectrumRing` (Vinyl Disc) and `CompactSpectrumBarStrip` (Square Cover), while keeping `Studio` and `Prism` unchanged.
+- **Rationale:**
+  - Delivers cohesive, studio-grade multi-color theming, zero-jank OLED atmospheric depth, and expressive per-band Album spectrum/sparks across all 4 artwork slots while preserving zero-allocation 120 Hz rendering, zero new dependencies, and zero new manifest permissions.
+- **Rejected Alternatives:** Android `RenderEffect.createBlurEffect` / `Modifier.blur` on artwork backdrops (API-restricted and prone to 120 Hz frame drops during continuous vinyl rotation and spectrum redraw); bumping `LocalBackupCodec` schemaVersion to `2` (unnecessary breaking change when optional JSON fields keep v1.0–v1.3 backups 100% portable); permanently displaying `Theme Intensity` when `Dynamic Theme` is off (clutters Settings with disabled controls).
+
+---
+
+## `D13.7` — Modularization of Large UI Files, `README.md` Drift Cleanup, & Version Bump to `v1.4` (`versionCode = 5`) (2026-11-26)
+- **Context:**
+  - Following the `v1.4` audio engine (`D13.4`) and OKLCH Dynamic Theme / ambient glow / spectrum (`D13.5`–`D13.6`) upgrades, three large Compose UI files (`BitPerfectAppNav.kt` at `1,153` lines, `ArtistDetailView.kt` at `1,008` lines, and `LibraryGroupViews.kt` at `909` lines) still concentrated multiple distinct responsibilities, while `README.md` carried brittle internal implementation details (decision IDs, exact millisecond constants, hardcoded test counts, and long internal class enumerations) that quickly drift from the codebase.
+- **Decision:**
+  1. **Navigation & Root Shell Modularization (`BitPerfectAppNav.kt` `1,153 -> 454` lines):**
+     - Extracted `RootPagerNavigator` + `rememberRootPagerNavigator` into [`ui/RootPagerNavigator.kt`](app/src/main/java/com/cangkir/bitperfectplayer/ui/RootPagerNavigator.kt) (preserving package `com.cangkir.bitperfectplayer.ui` compatibility for all existing UI tests).
+     - Created `ui/navigation/` with three single-responsibility files:
+       - [`ui/navigation/NavigationChrome.kt`](app/src/main/java/com/cangkir/bitperfectplayer/ui/navigation/NavigationChrome.kt) (`AppNavRoutes`, `TopLevelTab`, `TOP_LEVEL_TABS`, `RootGlobalOverlays`, `AdaptiveTopLevelNavigationFrame`, `BitPerfectBottomNavBar`, `BitPerfectNavigationRail`),
+       - [`ui/navigation/AppDestinations.kt`](app/src/main/java/com/cangkir/bitperfectplayer/ui/navigation/AppDestinations.kt) (`RootNavigationActions`, `RootShellUiState`, and destination wiring for Library, Playlists, Now Playing, Queue, and Settings),
+       - [`ui/navigation/RootMainShellPager.kt`](app/src/main/java/com/cangkir/bitperfectplayer/ui/navigation/RootMainShellPager.kt) (nested 3-page outer & inner `HorizontalPager` container with `PageExclusionGuardBox` guards).
+     - Kept [`ui/BitPerfectAppNav.kt`](app/src/main/java/com/cangkir/bitperfectplayer/ui/BitPerfectAppNav.kt) focused strictly on startup routing, `NavHost`, back handling, and pager state coordination, forwarding `BitPerfectAdaptiveTopLevelFrame` cleanly to `AdaptiveTopLevelNavigationFrame` so existing tests and semantics stay 100% unchanged.
+  2. **Library & Artist Detail Modularization (`ArtistDetailView.kt` `1,008 -> 356` lines; `LibraryGroupViews.kt` `909 -> 135` lines):**
+     - Split `ArtistDetailView.kt` into [`ui/library/ArtistHeroBanner.kt`](app/src/main/java/com/cangkir/bitperfectplayer/ui/library/ArtistHeroBanner.kt) (4-tier hero resolution + full-bleed hero banner), [`ui/library/ArtistOverflowMenu.kt`](app/src/main/java/com/cangkir/bitperfectplayer/ui/library/ArtistOverflowMenu.kt) (overflow dropdown + identity/action controls), and [`ui/library/ArtistAlbumsCarousel.kt`](app/src/main/java/com/cangkir/bitperfectplayer/ui/library/ArtistAlbumsCarousel.kt) (oldest-first albums carousel, dynamic album cards, and tracks section header).
+     - Split `LibraryGroupViews.kt` into [`ui/library/ArtistsTabList.kt`](app/src/main/java/com/cangkir/bitperfectplayer/ui/library/ArtistsTabList.kt), [`ui/library/AlbumsTabList.kt`](app/src/main/java/com/cangkir/bitperfectplayer/ui/library/AlbumsTabList.kt), and [`ui/library/FoldersTabList.kt`](app/src/main/java/com/cangkir/bitperfectplayer/ui/library/FoldersTabList.kt), leaving `LibraryGroupViews.kt` dedicated to shared `GroupDetailTrackList` and `GroupEmptyState`.
+  3. **`README.md` Streamlining & `v1.4` Version Bump:**
+     - Preserved the opening summary and 2x4 `## Screenshots` HTML showcase table intact while removing brittle internal decision IDs, millisecond tuning constants, raw class-name dumps, and hardcoded test totals; added concise `v1.4` highlights and updated package layout + commands (`assembleDebugAndroidTest`).
+     - Bumped [`app/build.gradle.kts`](app/build.gradle.kts) to `versionCode = 5` and `versionName = "1.4"` (preserving `debug` `.debug` / `-dev` side-by-side suffix, `compileSdk = 37`, `targetSdk = 37`, `minSdk = 26`, and `release` R8 optimization block untouched).
+- **Rationale:**
+  - Brings every navigation and library UI file cleanly below `< 500` / `< 450` lines with cohesive single-responsibility ownership, zero visual/behavioral/test-tag regression, and zero linter workarounds, while keeping `README.md` durable and reader-friendly across releases.
+- **Rejected Alternatives:** Leaving monolithic 900–1,150-line UI files intact; moving top-level symbols across packages in ways that break existing test imports; keeping fragile hardcoded test counts and internal tuning numbers inside `README.md`.
+
+---
+
+## `D13.8` — Cross-Rate Preload Handoff, Unified `SEEK_LATENCY` Schema, & Batch Playlist Selection (2026-12-25)
+- **Context:**
+  - Real-device `v1.4-dev` logs (`2026-12-04` to `2026-12-25`, POCO F4 API 34) revealed two polish items: (1) during cross-sample-rate transitions (`44.1 kHz <-> 192 kHz`), `GaplessPreloadController.pollSeamlessPreloadedTrack` closed the already pre-opened decoder when `GaplessTransitionPolicy.decide` returned `DRAIN_AND_REBUILD`, forcing `loadTrack` after drain to reopen `MediaCodec` and re-scan ReplayGain (`preloaded=false`); and (2) `EnginePlaybackMetrics.logPausedSeekLatency` emitted `targetMs`/`actualMs`/`state=paused` whereas `TurntableScratchRunner` emitted `targetPosMs`/`actualPosMs`/`wasPlaying`.
+  - User feedback on `v1.4` requested picking multiple specific songs or all songs into playlists in one flow instead of repeating the single-track 3-dot `Add to Playlist` menu.
+- **Decision:**
+  1. **Cross-Rate Preload Preservation (`GaplessPreloadController.kt`, `AudioOutputEngine.kt`):**
+     - Replaced `pollSeamlessPreloadedTrack` with `pollEndOfStreamPreloadedTrack` returning `EndOfStreamPreloadResult` (`SeamlessReuse`, `PreserveForRebuild`, `None`).
+     - When `DRAIN_AND_REBUILD` applies while gapless is enabled, the pre-opened decoder stays staged inside `GaplessPreloadController` so the imminent post-drain `loadTrack` claims it immediately (`preloaded=true`, `decoderOpenMs=0`, `rgScanMs=0`).
+     - In `handleEndOfStreamInLoop`, `onTrackCompleted` runs before `COMPLETED` is published; if no successor generation starts (sleep timer end-of-track, end of queue, or standalone unit-test callbacks), `clearPreloadedForGenerationLocked` closes the unused decoder and clears `queuedNextRequest` strictly for that generation before publishing `COMPLETED`.
+  2. **Unified `SEEK_LATENCY` Telemetry (`EnginePlaybackMetrics.kt`):**
+     - Updated `logPausedSeekLatency` to emit `seekMs`, `targetPosMs`, `actualPosMs`, and `wasPlaying=false` matching `TurntableScratchRunner`.
+  3. **Batch Playlist Insertion & Multi-Select UX (`PlaylistMembershipPolicy.kt`, `TrackSelectionPolicy.kt`, `PlaylistTrackPickerSheet.kt`, `LibrarySelectionControls.kt`):**
+     - Added pure-Kotlin batch deduplication (`filterUniqueTracksToAdd`, filtering both persisted and intra-batch duplicates by normalized SHA-256 fingerprint or trimmed URI — never bare filename), overlap counting, and snackbar formatting in `PlaylistMembershipPolicy`.
+     - Added `TrackSelectionPolicy` (pure Kotlin) for `toggleUri`, `areAllVisibleSelected`, `toggleAllVisible` (preserves off-filter selections), `resolveOrderedSelection`, and `pruneMissing`.
+     - Added `PlaylistStore.addTracksToPlaylistUnique` (`PlaylistRepository` + `PlaylistUiCoordinator.addTracksToPlaylist` / `createPlaylistAndAddTracks`).
+     - Kept the single-track `AddToPlaylistDialog(track, ...)` overload delegating to the batch `AddToPlaylistDialog(tracks, ...)` overload with `"N selected tracks"`, `"X/Y added"`, and `"All added"` badges.
+     - Added `PlaylistTrackPickerSheet` (`+ Add Songs` in `PlaylistDetailView` top bar, overflow menu, and empty state) and Library multi-select (`Select tracks` button, row long-press, `LibrarySelectionTopAppBar` with `Select All`/`Clear` and batch add, `BackHandler` priority, pager swipe lock during selection, and `"Add All to Playlist"` on Album/Artist/Folder/Most Played detail menus).
+- **Rationale:**
+  - Eliminates wasted decoder reopen + ReplayGain scan overhead on mixed-sample-rate queues with zero leak risk, standardizes seek telemetry parsing across playing and paused states, and delivers fast batch playlist curation with zero new dependencies or permissions and 100% backward compatibility with existing UI tests.
+- **Rejected Alternatives:** Closing cross-rate preloaded decoders at EOS and relying on `loadTrack` to re-decode; matching playlist duplicates on bare filenames; adding batch helpers directly onto `MainViewModel.kt` instead of `PlaylistUiCoordinator`; introducing an external multi-select or bottom-sheet library.
+
+---
+
+## `D13.9` — Bottom-Overscroll Oscillation Fix Across `All Songs` & `PlaylistTrackPickerSheet` (2026-12-25)
+- **Context:**
+  - Physical device testing on POCO F4 (Android 14 / HyperOS) showed rapid back-and-forth UI oscillation when fast-scrolling past the bottom edge while selecting songs to add to a playlist, stopping only when holding the screen down.
+  - Code and Compose bytecode inspection identified three compounding contributors:
+    1. Android 12+ `StretchOverscrollNode` (`EdgeEffect` stretch/negation) in Compose Foundation `1.12.1` interacts poorly with HyperOS Android 14 edge-scroll physics on high-speed boundary flings.
+    2. Material 3 `1.4.0` `ModalBottomSheet` (`ConsumeSwipeWithinBottomSheetBoundsNestedScrollConnection`) forwards unconsumed downward post-scroll (`available.y < 0f`) and post-fling velocity (`available.y < 0f`) straight into `AnchoredDraggableState.dispatchRawDelta` / `settle(...)`.
+    3. Multi-placeable lazy items (`TrackListRow`/`PickerTrackRow` emitted beside a sibling `HorizontalDivider`) and an unlocked outer `TOP_LEVEL_HORIZONTAL_PAGER` during Library multi-select allowed extra gesture/layout instability near scroll bounds.
+- **Decision:**
+  1. Provide `LocalOverscrollFactory provides null` inside `BitPerfectPlayerTheme` ([Theme.kt](app/src/main/java/com/cangkir/bitperfectplayer/ui/theme/Theme.kt)) and `overscrollEffect = null` explicitly on `TrackListView` and `PlaylistTrackPickerSheet`.
+  2. Add `BottomSheetBoundaryScrollGuard` (`consumeBottomPostScrollY`, `consumeBottomPostFlingVelocityY`) attached via `Modifier.nestedScroll(...)` on the `LazyColumn` inside `PlaylistTrackPickerSheet` so negative Y boundary deltas/velocities are consumed locally while positive Y pull-down-to-dismiss at the top of the list keeps working.
+  3. Wrap row + divider inside a single `Column(Modifier.fillMaxWidth())` root per lazy item in `TrackListView` and `PlaylistTrackPickerSheet`.
+  4. Report `isAnyDetailOpen || isSelectionMode` to `onDetailViewOpenChanged` in `LibraryScreen` so the outer top-level pager locks alongside the Library sub-tab pager during multi-select.
+- **Rationale:**
+  - Eliminates all three software-side oscillation paths cleanly using stable, non-deprecated Compose Foundation `1.12.1` APIs with zero new dependencies, zero permissions, and crisp unwarped audio-spec typography.
+- **Rejected Alternatives:** Deprecated `LocalOverscrollConfiguration provides null`; swallowing positive Y (`> 0f`) in `NestedScrollConnection` (breaks pull-down-to-dismiss at top of `PlaylistTrackPickerSheet`); disabling sheet dragging entirely.
 
 

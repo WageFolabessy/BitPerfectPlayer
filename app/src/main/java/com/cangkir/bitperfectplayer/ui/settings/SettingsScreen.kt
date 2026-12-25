@@ -47,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.cangkir.bitperfectplayer.BuildConfig
 import com.cangkir.bitperfectplayer.audio.AudioOutputMode
 import com.cangkir.bitperfectplayer.audio.PlaybackControllerState
 import com.cangkir.bitperfectplayer.audio.ReplayGainMode
@@ -64,6 +65,7 @@ import com.cangkir.bitperfectplayer.ui.WindowLayoutMetrics
 import com.cangkir.bitperfectplayer.ui.nowplaying.LocalSwipeExclusionBounds
 import com.cangkir.bitperfectplayer.ui.nowplaying.NowPlayingSwipeExclusionBounds
 import com.cangkir.bitperfectplayer.ui.theme.AmberIndicated
+import com.cangkir.bitperfectplayer.ui.theme.DynamicThemeIntensity
 import com.cangkir.bitperfectplayer.ui.theme.EmeraldSafe
 import kotlinx.coroutines.flow.StateFlow
 
@@ -85,6 +87,8 @@ fun SettingsScreen(
     onSetSpectrumSparksEnabled: (Boolean) -> Unit = {},
     dynamicCoverThemeEnabled: Boolean = false,
     onSetDynamicCoverThemeEnabled: (Boolean) -> Unit = {},
+    dynamicThemeIntensity: DynamicThemeIntensity = DynamicThemeIntensity.VIBRANT,
+    onSetDynamicThemeIntensity: (DynamicThemeIntensity) -> Unit = {},
     diagnosticLoggingEnabled: Boolean = false,
     diagnosticLogStats: DiagnosticLogStats = DiagnosticLogStats(),
     onSetDiagnosticLoggingEnabled: (Boolean) -> Unit = {},
@@ -161,8 +165,8 @@ fun SettingsScreen(
                 @Suppress("DEPRECATION")
                 context.packageManager.getPackageInfo(context.packageName, 0)
             }
-            pkgInfo.versionName ?: "1.3"
-        }.getOrDefault("1.3")
+            pkgInfo.versionName ?: BuildConfig.VERSION_NAME
+        }.getOrDefault(BuildConfig.VERSION_NAME)
     }
 
     val safetyState = playbackState.engineState.safetyState
@@ -309,6 +313,8 @@ fun SettingsScreen(
                         onSetSpectrumSparksEnabled = onSetSpectrumSparksEnabled,
                         dynamicCoverThemeEnabled = dynamicCoverThemeEnabled,
                         onSetDynamicCoverThemeEnabled = onSetDynamicCoverThemeEnabled,
+                        dynamicThemeIntensity = dynamicThemeIntensity,
+                        onSetDynamicThemeIntensity = onSetDynamicThemeIntensity,
                     )
                 }
 

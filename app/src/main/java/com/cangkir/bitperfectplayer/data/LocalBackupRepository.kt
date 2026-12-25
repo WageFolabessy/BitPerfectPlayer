@@ -2,6 +2,7 @@ package com.cangkir.bitperfectplayer.data
 
 import android.content.Context
 import android.net.Uri
+import com.cangkir.bitperfectplayer.ui.theme.DynamicThemeIntensity
 import java.io.ByteArrayOutputStream
 import java.io.OutputStreamWriter
 import java.text.SimpleDateFormat
@@ -20,15 +21,16 @@ class LocalBackupRepository(
     context: Context,
     private val persistenceRepository: LocalPersistenceRepository,
     private val preferencesRepository: UserPreferencesRepository? = null,
-) {
+) : LocalBackupStore {
     private val appContext = context.applicationContext
 
-    suspend fun exportBackupToUri(destinationUri: Uri): Result<LocalBackupExportSummary> = withContext(Dispatchers.IO) {
+    override suspend fun exportBackupToUri(destinationUri: Uri): Result<LocalBackupExportSummary> = withContext(Dispatchers.IO) {
         runCatching {
             val prefsSnapshot = preferencesRepository?.getSnapshot()
             val payload = persistenceRepository.exportLocalBackupPayload(
                 defaultHomepage = prefsSnapshot?.defaultHomepage ?: DefaultHomepage.ALL_SONGS,
                 dynamicCoverThemeEnabled = prefsSnapshot?.dynamicCoverThemeEnabled ?: false,
+                dynamicThemeIntensity = prefsSnapshot?.dynamicThemeIntensity ?: DynamicThemeIntensity.VIBRANT,
             )
             val json = LocalBackupCodec.encode(payload)
             val out = appContext.contentResolver.openOutputStream(destinationUri, "wt")
@@ -48,7 +50,7 @@ class LocalBackupRepository(
         }
     }
 
-    suspend fun importBackupFromUri(sourceUri: Uri): Result<LocalBackupRestoreSummary> = withContext(Dispatchers.IO) {
+    override suspend fun importBackupFromUri(sourceUri: Uri): Result<LocalBackupRestoreSummary> = withContext(Dispatchers.IO) {
         runCatching {
             val rawJson = appContext.contentResolver.openInputStream(sourceUri)?.use { input ->
                 val buffer = ByteArray(8192)
@@ -70,6 +72,7 @@ class LocalBackupRepository(
             val summary = persistenceRepository.importLocalBackupPayload(payload)
             preferencesRepository?.setDefaultHomepage(payload.defaultHomepage)
             preferencesRepository?.setDynamicCoverThemeEnabled(payload.dynamicCoverThemeEnabled)
+            preferencesRepository?.setDynamicThemeIntensity(payload.dynamicThemeIntensity)
             summary
         }
     }

@@ -1,6 +1,7 @@
 package com.cangkir.bitperfectplayer.audio
 
 import com.cangkir.bitperfectplayer.data.SpectrumColorStyle
+import com.cangkir.bitperfectplayer.ui.theme.ArtworkPaletteExtractor
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
@@ -11,18 +12,10 @@ import kotlin.math.roundToInt
 /**
  * Pure-Kotlin, zero-dependency local cover art color extractor for [SpectrumColorStyle.ALBUM_ADAPTIVE].
  *
- * Samples pixels on a coarse stride (~1,200–2,000 pixels, `< 1 ms` on `Dispatchers.Default`),
- * converts RGB to HSL, filters out near-black/near-white/grayscale pixels, buckets hues into 24
- * bins weighted by saturation and visual prominence, selects up to 3 well-separated hues (`>= 36°`
- * apart), and clamps output colors to crisp OLED-readable vibrancy (`S in 0.55..0.90`, `L in 0.52..0.72`).
+ * Delegates directly to the unified perceptual OKLCH K-Means++ engine ([ArtworkPaletteExtractor])
+ * so Dynamic Theme and the Spectrum Visualizer share a single deterministic multi-color pipeline.
  */
 object AlbumPaletteExtractor {
-    private const val HUE_BUCKETS = 24
-    private const val TARGET_SAMPLE_COUNT = 1_600
-    private const val MIN_HUE_SEPARATION_DEG = 36f
-    private const val MIN_LUM = 0.14f
-    private const val MAX_LUM = 0.90f
-    private const val MIN_SAT = 0.18f
 
     /** Fallback Monochrome Studio silver-ivory triad returned when artwork is missing or purely grayscale. */
     val FALLBACK_STUDIO_PALETTE: IntArray = intArrayOf(
@@ -31,12 +24,12 @@ object AlbumPaletteExtractor {
         0xFFF2F2F0.toInt(),
     )
 
-    private class HueHistogram(
-        val weight: FloatArray,
-        val hue: FloatArray,
-        val sat: FloatArray,
-        val lum: FloatArray,
-        val totalWeight: Float,
+    /** 4-stop Monochrome Studio fallback `[low, mid, high, highlightPeak]`. */
+    val FALLBACK_STUDIO_PALETTE_4: IntArray = intArrayOf(
+        0xFFB8B8BE.toInt(),
+        0xFFD8D8DC.toInt(),
+        0xFFF2F2F0.toInt(),
+        0xFFFAFAFA.toInt(),
     )
 
     /**
@@ -44,158 +37,25 @@ object AlbumPaletteExtractor {
      * local artwork ARGB [pixels] (`width * height`). Zero external libraries, zero `android.*`.
      */
     fun extractAccentPalette(pixels: IntArray, width: Int, height: Int): IntArray {
-        val totalPixels = minOf(pixels.size, width * height)
-        if (width <= 0 || height <= 0 || totalPixels <= 0) {
-            return FALLBACK_STUDIO_PALETTE.copyOf()
+        val palette = ArtworkPaletteExtractor.extractPalette(pixels, width, height)
+        return if (palette.isMonochrome) {
+            FALLBACK_STUDIO_PALETTE.copyOf()
+        } else {
+            palette.toSpectrumTriad()
         }
-
-        val histogram = accumulateHueHistogram(pixels, totalPixels)
-        if (histogram.totalWeight <= 1e-4f) {
-            return FALLBACK_STUDIO_PALETTE.copyOf()
-        }
-
-        val pickedIndices = IntArray(3) { -1 }
-        val pickedCount = pickSeparatedHueBuckets(histogram, pickedIndices)
-        if (pickedCount == 0) {
-            return FALLBACK_STUDIO_PALETTE.copyOf()
-        }
-        return buildTriadPalette(histogram, pickedIndices, pickedCount)
-    }
-
-    private fun accumulateHueHistogram(pixels: IntArray, totalPixels: Int): HueHistogram {
-        val stride = (totalPixels / TARGET_SAMPLE_COUNT).coerceAtLeast(1)
-        val bucketWeight = FloatArray(HUE_BUCKETS)
-        val bucketHueSin = FloatArray(HUE_BUCKETS)
-        val bucketHueCos = FloatArray(HUE_BUCKETS)
-        val bucketSatWeighted = FloatArray(HUE_BUCKETS)
-        val bucketLumWeighted = FloatArray(HUE_BUCKETS)
-
-        val hsl = FloatArray(3)
-        var totalWeight = 0f
-
-        var i = 0
-        while (i < totalPixels) {
-            val argb = pixels[i]
-            i += stride
-            if (((argb ushr 24) and 0xFF) < 128) continue
-
-            rgbToHsl(
-                r = (argb ushr 16) and 0xFF,
-                g = (argb ushr 8) and 0xFF,
-                b = argb and 0xFF,
-                outHsl = hsl,
-            )
-            val h = hsl[0]
-            val s = hsl[1]
-            val l = hsl[2]
-            if (l < MIN_LUM || l > MAX_LUM || s < MIN_SAT) continue
-
-            val lumProminence = (1.0f - abs(l - 0.52f) * 1.4f).coerceIn(0.20f, 1.0f)
-            val weight = s * s * lumProminence
-            val bucket = (((h / 360f) * HUE_BUCKETS).toInt()).coerceIn(0, HUE_BUCKETS - 1)
-            val rad = h * (PI.toFloat() / 180f)
-
-            bucketWeight[bucket] += weight
-            bucketHueSin[bucket] += kotlin.math.sin(rad) * weight
-            bucketHueCos[bucket] += kotlin.math.cos(rad) * weight
-            bucketSatWeighted[bucket] += s * weight
-            bucketLumWeighted[bucket] += l * weight
-            totalWeight += weight
-        }
-
-        val bucketHue = FloatArray(HUE_BUCKETS)
-        val bucketSat = FloatArray(HUE_BUCKETS)
-        val bucketLum = FloatArray(HUE_BUCKETS)
-        for (b in 0 until HUE_BUCKETS) {
-            val w = bucketWeight[b]
-            if (w > 0f) {
-                var deg = (kotlin.math.atan2(bucketHueSin[b], bucketHueCos[b]) * (180f / PI.toFloat()))
-                if (deg < 0f) deg += 360f
-                bucketHue[b] = deg
-                bucketSat[b] = bucketSatWeighted[b] / w
-                bucketLum[b] = bucketLumWeighted[b] / w
-            }
-        }
-        return HueHistogram(
-            weight = bucketWeight,
-            hue = bucketHue,
-            sat = bucketSat,
-            lum = bucketLum,
-            totalWeight = totalWeight,
-        )
     }
 
     /**
-     * Greedily picks up to 3 strongest buckets with minimum circular hue separation >= 36°.
+     * Extracts the 4-stop Album-Adaptive spectrum palette
+     * `[spectrumLow, spectrumMid, spectrumHigh, highlightPeak]` from local artwork ARGB [pixels].
      */
-    private fun pickSeparatedHueBuckets(histogram: HueHistogram, pickedIndices: IntArray): Int {
-        var pickedCount = 0
-        while (pickedCount < 3) {
-            var bestBucket = -1
-            var bestWeight = 0f
-            for (b in 0 until HUE_BUCKETS) {
-                val w = histogram.weight[b]
-                if (w > bestWeight && isFarEnoughFromPicked(histogram.hue, b, pickedIndices, pickedCount)) {
-                    bestWeight = w
-                    bestBucket = b
-                }
-            }
-            if (bestBucket < 0) break
-            pickedIndices[pickedCount++] = bestBucket
+    fun extractSpectrumPalette(pixels: IntArray, width: Int, height: Int): IntArray {
+        val palette = ArtworkPaletteExtractor.extractPalette(pixels, width, height)
+        return if (palette.isMonochrome) {
+            FALLBACK_STUDIO_PALETTE_4.copyOf()
+        } else {
+            palette.toSpectrumPalette()
         }
-        return pickedCount
-    }
-
-    private fun isFarEnoughFromPicked(bucketHue: FloatArray, candidate: Int, pickedIndices: IntArray, pickedCount: Int): Boolean {
-        for (p in 0 until pickedCount) {
-            if (circularHueDistanceDeg(bucketHue[candidate], bucketHue[pickedIndices[p]]) < MIN_HUE_SEPARATION_DEG) {
-                return false
-            }
-        }
-        return true
-    }
-
-    private fun buildTriadPalette(histogram: HueHistogram, pickedIndices: IntArray, pickedCount: Int): IntArray {
-        val h0 = histogram.hue[pickedIndices[0]]
-        val s0 = histogram.sat[pickedIndices[0]].coerceIn(0.55f, 0.90f)
-        val l0 = histogram.lum[pickedIndices[0]].coerceIn(0.52f, 0.66f)
-
-        val out = IntArray(3)
-        when (pickedCount) {
-            1 -> {
-                // Monochromatic cover (e.g. red/black or yellow/black): derive analogous + complementary lift.
-                out[0] = hslToOpaqueArgb(h0, s0, l0)
-                out[1] = hslToOpaqueArgb((h0 + 40f) % 360f, (s0 * 0.95f).coerceIn(0.55f, 0.90f), (l0 + 0.05f).coerceIn(0.52f, 0.70f))
-                out[2] = hslToOpaqueArgb((h0 + 155f) % 360f, (s0 * 0.90f).coerceIn(0.55f, 0.88f), (l0 + 0.10f).coerceIn(0.56f, 0.72f))
-            }
-            2 -> {
-                val h1 = histogram.hue[pickedIndices[1]]
-                val s1 = histogram.sat[pickedIndices[1]].coerceIn(0.55f, 0.90f)
-                val l1 = histogram.lum[pickedIndices[1]].coerceIn(0.54f, 0.68f)
-                // Derive a harmonious third hue separated >= 36° from both h0 and h1.
-                var h2 = (h0 + 180f) % 360f
-                if (circularHueDistanceDeg(h2, h1) < MIN_HUE_SEPARATION_DEG) {
-                    h2 = (h1 + 60f) % 360f
-                }
-                val s2 = ((s0 + s1) * 0.5f).coerceIn(0.55f, 0.88f)
-                val l2 = (maxOf(l0, l1) + 0.06f).coerceIn(0.56f, 0.72f)
-                out[0] = hslToOpaqueArgb(h0, s0, l0)
-                out[1] = hslToOpaqueArgb(h1, s1, l1)
-                out[2] = hslToOpaqueArgb(h2, s2, l2)
-            }
-            else -> {
-                val h1 = histogram.hue[pickedIndices[1]]
-                val s1 = histogram.sat[pickedIndices[1]].coerceIn(0.55f, 0.90f)
-                val l1 = histogram.lum[pickedIndices[1]].coerceIn(0.54f, 0.68f)
-                val h2 = histogram.hue[pickedIndices[2]]
-                val s2 = histogram.sat[pickedIndices[2]].coerceIn(0.55f, 0.90f)
-                val l2 = histogram.lum[pickedIndices[2]].coerceIn(0.56f, 0.72f)
-                out[0] = hslToOpaqueArgb(h0, s0, l0)
-                out[1] = hslToOpaqueArgb(h1, s1, l1)
-                out[2] = hslToOpaqueArgb(h2, s2, l2)
-            }
-        }
-        return out
     }
 
     internal fun circularHueDistanceDeg(h1: Float, h2: Float): Float {
@@ -231,61 +91,18 @@ object AlbumPaletteExtractor {
         outHsl[1] = s.coerceIn(0f, 1f)
         outHsl[2] = l.coerceIn(0f, 1f)
     }
-
-    internal fun hslToOpaqueArgb(hDeg: Float, s: Float, l: Float): Int {
-        val h = ((hDeg % 360f) + 360f) % 360f
-        val sat = s.coerceIn(0f, 1f)
-        val lum = l.coerceIn(0f, 1f)
-        val c = (1f - abs(2f * lum - 1f)) * sat
-        val x = c * (1f - abs(((h / 60f) % 2f) - 1f))
-        val m = lum - c * 0.5f
-
-        val r1: Float
-        val g1: Float
-        val b1: Float
-        when {
-            h < 60f -> {
-                r1 = c
-                g1 = x
-                b1 = 0f
-            }
-            h < 120f -> {
-                r1 = x
-                g1 = c
-                b1 = 0f
-            }
-            h < 180f -> {
-                r1 = 0f
-                g1 = c
-                b1 = x
-            }
-            h < 240f -> {
-                r1 = 0f
-                g1 = x
-                b1 = c
-            }
-            h < 300f -> {
-                r1 = x
-                g1 = 0f
-                b1 = c
-            }
-            else -> {
-                r1 = c
-                g1 = 0f
-                b1 = x
-            }
-        }
-        val r = ((r1 + m) * 255f).roundToInt().coerceIn(0, 255)
-        val g = ((g1 + m) * 255f).roundToInt().coerceIn(0, 255)
-        val b = ((b1 + m) * 255f).roundToInt().coerceIn(0, 255)
-        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
-    }
 }
 
 /**
  * Pure-Kotlin ARGB color mapper for the 3 switchable spectrum color palettes:
  * [SpectrumColorStyle.STUDIO], [SpectrumColorStyle.PRISM], and [SpectrumColorStyle.ALBUM_ADAPTIVE].
- * Zero heap allocations inside [resolveBarColorArgb] and [resolveAccentColorArgb].
+ *
+ * In [SpectrumColorStyle.ALBUM_ADAPTIVE], frequency bins map smoothly across:
+ * - Bass (`0.0f`) -> `spectrumLow` (`albumPalette[0]`),
+ * - Mid (`0.5f`) -> `spectrumMid` (`albumPalette[1]`, artwork `primaryAccent`),
+ * - Treble (`1.0f`) -> `spectrumHigh` (`albumPalette[2]`, artwork `secondaryAccent`),
+ * while high-amplitude peaks and kinetic sparks blend smoothly toward `highlightPeak`
+ * (`albumPalette[3]` when supplied, else luminous studio highlight) with zero heap allocations.
  */
 object SpectrumColorMapper {
     const val RESTING_SLATE_ARGB: Int = 0x663D3D47 // #3D3D47 @ 40% alpha
@@ -311,30 +128,35 @@ object SpectrumColorMapper {
         val pos = if (normalizedBandPos.isFinite()) normalizedBandPos.coerceIn(0f, 1f) else 0f
         return when (style) {
             SpectrumColorStyle.STUDIO -> STUDIO_ACCENT_RGB
-            SpectrumColorStyle.PRISM -> sampleMultiStopRgb(PRISM_STOPS, pos)
+            SpectrumColorStyle.PRISM -> sampleMultiStopRgb(PRISM_STOPS, pos, PRISM_STOPS.size)
             SpectrumColorStyle.ALBUM_ADAPTIVE -> {
                 val palette = if (albumPalette.size >= 3) albumPalette else AlbumPaletteExtractor.FALLBACK_STUDIO_PALETTE
-                sampleMultiStopRgb(palette, pos)
+                sampleMultiStopRgb(palette, pos, stopCount = 3)
             }
         }
     }
 
     /**
      * Blends resting matte slate (`#3D3D47`) into the active style's color as [energy] rises, with
-     * a crisp luminous peak lift above `0.72f`.
+     * a crisp luminous peak lift above `0.72f` (blending toward `highlightPeak` in Album mode).
      */
     fun resolveBarColorArgb(style: SpectrumColorStyle, normalizedBandPos: Float, energy: Float, albumPalette: IntArray): Int {
+        val pos = if (normalizedBandPos.isFinite()) normalizedBandPos.coerceIn(0f, 1f) else 0f
         val e = if (energy.isFinite()) energy.coerceIn(0f, 1f) else 0f
-        val accentOpaque = resolveAccentColorArgb(style, normalizedBandPos, albumPalette)
+        val accentOpaque = resolveAccentColorArgb(style, pos, albumPalette)
         val activeBarArgb = (ACTIVE_BAR_ALPHA shl 24) or (accentOpaque and 0x00FFFFFF)
 
         return if (e <= 0.72f) {
             lerpArgb(RESTING_SLATE_ARGB, activeBarArgb, e / 0.72f)
         } else {
-            val peakTarget = if (style == SpectrumColorStyle.STUDIO) {
-                STUDIO_TIP_ARGB
-            } else {
-                lerpArgb(activeBarArgb, BRIGHT_WHITE_TINT, 0.42f)
+            val peakTarget = when (style) {
+                SpectrumColorStyle.STUDIO -> STUDIO_TIP_ARGB
+                SpectrumColorStyle.PRISM -> lerpArgb(activeBarArgb, BRIGHT_WHITE_TINT, 0.42f)
+                SpectrumColorStyle.ALBUM_ADAPTIVE -> {
+                    val highlight = resolveAlbumHighlightArgb(albumPalette)
+                    val trebleBoost = (0.44f + pos * 0.24f).coerceIn(0.44f, 0.68f)
+                    lerpArgb(activeBarArgb, highlight, trebleBoost)
+                }
             }
             lerpArgb(activeBarArgb, peakTarget, (e - 0.72f) / 0.28f)
         }
@@ -345,23 +167,49 @@ object SpectrumColorMapper {
         val e = if (energy.isFinite()) energy.coerceIn(0f, 1f) else 0f
         val tipFraction = ((e - 0.68f) / 0.32f).coerceIn(0f, 1f)
         val alpha = (tipFraction * 0.78f * 255f).roundToInt().coerceIn(0, 255)
-        val baseRgb = if (style == SpectrumColorStyle.STUDIO) {
-            STUDIO_TIP_ARGB and 0x00FFFFFF
-        } else {
-            val accent = resolveAccentColorArgb(style, normalizedBandPos, albumPalette)
-            lerpArgb(accent, BRIGHT_WHITE_TINT, 0.55f) and 0x00FFFFFF
+        val baseRgb = when (style) {
+            SpectrumColorStyle.STUDIO -> STUDIO_TIP_ARGB and 0x00FFFFFF
+            SpectrumColorStyle.PRISM -> {
+                val accent = resolveAccentColorArgb(style, normalizedBandPos, albumPalette)
+                lerpArgb(accent, BRIGHT_WHITE_TINT, 0.55f) and 0x00FFFFFF
+            }
+            SpectrumColorStyle.ALBUM_ADAPTIVE -> {
+                val accent = resolveAccentColorArgb(style, normalizedBandPos, albumPalette)
+                val highlight = resolveAlbumHighlightArgb(albumPalette)
+                lerpArgb(accent, highlight, 0.62f) and 0x00FFFFFF
+            }
         }
         return (alpha shl 24) or baseRgb
     }
 
-    /** Brightened opaque spark color derived cleanly from the launching band's color. */
-    fun resolveSparkColorArgb(style: SpectrumColorStyle, normalizedBandPos: Float, albumPalette: IntArray): Int {
+    /**
+     * Resolves the opaque launch color for a kinetic spark spawned at [normalizedBandPos] and peak
+     * [energy], inheriting the exact frequency-band color (`spectrumLow`/`spectrumMid`/`spectrumHigh`)
+     * and blending smoothly toward `highlightPeak` as beat-peak energy rises. Zero allocations.
+     */
+    fun resolveSparkColorArgb(style: SpectrumColorStyle, normalizedBandPos: Float, albumPalette: IntArray, energy: Float = 0.5f): Int {
+        val e = if (energy.isFinite()) energy.coerceIn(0f, 1f) else 0.5f
         val accent = resolveAccentColorArgb(style, normalizedBandPos, albumPalette)
-        return (0xFF shl 24) or (lerpArgb(accent, BRIGHT_WHITE_TINT, 0.28f) and 0x00FFFFFF)
+        val blended = when (style) {
+            SpectrumColorStyle.ALBUM_ADAPTIVE -> {
+                val highlight = resolveAlbumHighlightArgb(albumPalette)
+                val peakWeight = ((e - 0.28f) / 0.72f).coerceIn(0f, 1f) * 0.58f
+                lerpArgb(accent, highlight, peakWeight)
+            }
+            else -> lerpArgb(accent, BRIGHT_WHITE_TINT, 0.28f)
+        }
+        return (0xFF shl 24) or (blended and 0x00FFFFFF)
     }
 
-    private fun sampleMultiStopRgb(stops: IntArray, pos: Float): Int {
-        val lastIdx = stops.size - 1
+    private fun resolveAlbumHighlightArgb(albumPalette: IntArray): Int = if (albumPalette.size >= 4) {
+        (0xFA shl 24) or (albumPalette[3] and 0x00FFFFFF)
+    } else {
+        BRIGHT_WHITE_TINT
+    }
+
+    private fun sampleMultiStopRgb(stops: IntArray, pos: Float, stopCount: Int): Int {
+        val effectiveCount = min(stops.size, stopCount)
+        val lastIdx = effectiveCount - 1
         if (lastIdx <= 0) return stops.firstOrNull() ?: STUDIO_ACCENT_RGB
         val scaled = pos * lastIdx
         val idx0 = scaled.toInt().coerceIn(0, lastIdx)
@@ -443,7 +291,7 @@ class KineticSparkPool {
             ) {
                 bandCooldownSec[i] = BAND_COOLDOWN_SEC
                 val normPos = i.toFloat() / denom
-                val sparkColor = SpectrumColorMapper.resolveSparkColorArgb(style, normPos, albumPalette)
+                val sparkColor = SpectrumColorMapper.resolveSparkColorArgb(style, normPos, albumPalette, energy)
                 val intensity = ((delta + energy) * 0.55f).coerceIn(0f, 1f)
                 val spawnCount = if (delta > 0.24f || energy > 0.72f) 2 else 1
 
@@ -504,6 +352,7 @@ class KineticSparkPool {
         radialVelDp.fill(0f)
         tangentVelDp.fill(0f)
         ageSec.fill(0f)
+        nextSlotCursor = 0
         activeCount = 0
     }
 

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.FileOpen
@@ -75,6 +76,8 @@ fun PlaylistsScreen(
     onRemovePlaylistEntry: (Long, Long) -> Unit,
     onExportPlaylist: (ResolvedPlaylist, Uri) -> Unit,
     onImportPlaylist: (Uri) -> Unit,
+    libraryTracks: List<PlaybackTrack> = emptyList(),
+    onAddTracksToPlaylist: (Long, String, List<PlaybackTrack>) -> Unit = { _, _, _ -> },
     onOpenQueue: () -> Unit = {},
     favoriteTrackUris: Set<String> = emptySet(),
     favoriteFingerprints: Set<String> = emptySet(),
@@ -83,10 +86,13 @@ fun PlaylistsScreen(
     onEnqueueTrack: (PlaybackTrack) -> Unit = {},
     onEnqueueNext: (PlaybackTrack) -> Unit = {},
     onAddToPlaylist: (PlaybackTrack) -> Unit = {},
+    onOpenBatchAddToPlaylist: (List<PlaybackTrack>) -> Unit = { tracks -> tracks.firstOrNull()?.let(onAddToPlaylist) },
     onShowTrackInfo: (PlaybackTrack) -> Unit = {},
     onRemovePlaylistEntryWithTitle: ((Long, Long, String, String) -> Unit)? = null,
     onCommitPlaylistOrder: (Long, List<Long>) -> Unit = { _, _ -> },
     dynamicCoverThemeEnabled: Boolean = false,
+    dynamicThemeIntensity: com.cangkir.bitperfectplayer.ui.theme.DynamicThemeIntensity =
+        com.cangkir.bitperfectplayer.ui.theme.DynamicThemeIntensity.VIBRANT,
     coverThemeColorCache: CoverThemeColorCache? = null,
     isForegroundPage: Boolean = true,
     onDetailViewOpenChanged: (Boolean) -> Unit = {},
@@ -97,12 +103,18 @@ fun PlaylistsScreen(
 
     var showCreateDialog by remember { mutableStateOf(false) }
     var showPlaylistSortSheet by remember { mutableStateOf(false) }
+    var showAddSongsSheet by remember { mutableStateOf(false) }
     var playlistPendingRename by remember { mutableStateOf<ResolvedPlaylist?>(null) }
     var playlistPendingDelete by remember { mutableStateOf<ResolvedPlaylist?>(null) }
     var playlistPendingExport by remember { mutableStateOf<ResolvedPlaylist?>(null) }
 
     val openedPlaylist = remember(playlistsState.playlists, openedPlaylistId) {
         openedPlaylistId?.let { id -> playlistsState.playlists.firstOrNull { it.id == id } }
+    }
+    LaunchedEffect(openedPlaylist?.id) {
+        if (openedPlaylist == null) {
+            showAddSongsSheet = false
+        }
     }
 
     val isDetailOpen = openedPlaylist != null || showMostPlayedDetail
@@ -122,6 +134,7 @@ fun PlaylistsScreen(
     }
     LaunchedEffect(
         dynamicCoverThemeEnabled,
+        dynamicThemeIntensity,
         isForegroundPage,
         openedPlaylist?.id,
         playlistThemeCandidates,
@@ -134,12 +147,15 @@ fun PlaylistsScreen(
             return@LaunchedEffect
         }
         val peeked = playlistThemeCandidates.firstNotNullOfOrNull {
-            (coverThemeColorCache.peekCached(it) as? CoverThemeLookup.Resolved)?.tokens
+            (coverThemeColorCache.peekCached(it, intensity = dynamicThemeIntensity) as? CoverThemeLookup.Resolved)?.tokens
         }
         if (peeked != null) {
             cb(peeked)
         }
-        val resolved = coverThemeColorCache.resolveFirstChromaticTokens(playlistThemeCandidates)
+        val resolved = coverThemeColorCache.resolveFirstChromaticTokens(
+            candidates = playlistThemeCandidates,
+            intensity = dynamicThemeIntensity,
+        )
         cb(resolved)
     }
     DisposableEffect(Unit) {
@@ -190,6 +206,18 @@ fun PlaylistsScreen(
             currentSpec = playlistsState.playlistDetailSort,
             onSelectSpec = { spec -> onSetPlaylistSort(TrackSortScope.PLAYLIST_DETAIL, spec) },
             onDismiss = { showPlaylistSortSheet = false },
+        )
+    }
+
+    if (showAddSongsSheet && openedPlaylist != null) {
+        PlaylistTrackPickerSheet(
+            playlist = openedPlaylist,
+            libraryTracks = libraryTracks,
+            albumArtworkLoader = albumArtworkLoader,
+            onAddTracks = { selectedTracks ->
+                onAddTracksToPlaylist(openedPlaylist.id, openedPlaylist.name, selectedTracks)
+            },
+            onDismiss = { showAddSongsSheet = false },
         )
     }
 
@@ -331,6 +359,16 @@ fun PlaylistsScreen(
                     }
                     if (openedPlaylist != null) {
                         IconButton(
+                            onClick = { showAddSongsSheet = true },
+                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
+                                contentDescription = "Add songs to ${openedPlaylist.name}",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        IconButton(
                             onClick = { launchExport(openedPlaylist) },
                             modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                         ) {
@@ -412,6 +450,7 @@ fun PlaylistsScreen(
                             }
                         },
                         onExport = { launchExport(openedPlaylist) },
+                        onAddSongs = { showAddSongsSheet = true },
                         onToggleFavorite = onToggleFavorite,
                         onEnqueueNext = onEnqueueNext,
                         onEnqueueTrack = onEnqueueTrack,
@@ -434,6 +473,11 @@ fun PlaylistsScreen(
                         onShuffleTracks = { tracks -> onShuffleTracks(tracks, mpContext) },
                         onEnqueueAllNext = { tracks -> onEnqueueTracksNext(tracks, mpContext) },
                         onEnqueueAll = { tracks -> onEnqueueTracks(tracks, mpContext) },
+                        onAddAllToPlaylist = { tracks ->
+                            if (tracks.isNotEmpty()) {
+                                onOpenBatchAddToPlaylist(tracks)
+                            }
+                        },
                         onToggleFavorite = onToggleFavorite,
                         onEnqueueNext = onEnqueueNext,
                         onEnqueueTrack = onEnqueueTrack,

@@ -1616,3 +1616,163 @@ Addressed the 3 minor findings observed in real-device POCO F4 video testing and
   - **Debug Package / App Label / Providers:** `package="com.cangkir.bitperfectplayer.debug"`, `android:versionName="1.3-dev"`, `android:label="BitPerfect Dev"`, providers `["com.cangkir.bitperfectplayer.debug.fileprovider", "com.cangkir.bitperfectplayer.debug.androidx-startup"]`.
   - **Release Package / App Label / Providers:** `package="com.cangkir.bitperfectplayer"`, `android:versionName="1.3"`, `android:label="BitPerfectPlayer"`, providers `["com.cangkir.bitperfectplayer.fileprovider", "com.cangkir.bitperfectplayer.androidx-startup"]`.
   - **Tests / Static Analysis / Lint / Privacy:** **412 / 412 passed** across **63 suites** (`0` failed, `0` skipped), `0` `ktlintCheck` / `detekt` / `app/src/` Lint warnings or errors, and `0` forbidden permissions across all debug & release merged manifests.
+
+---
+
+## 48. `feat/v1.4` `AudioOutputEngine` Modularization, Deterministic JVM Coordination Tests, & `androidTest` Smoke Suite (`D13.4`)
+
+### Delivered Modularization & Test Suites
+1. **Pragmatic `AudioOutputEngine` Extraction (Preserving Single `engineLock` + `loadGeneration` Semantics):**
+   - Reduced [`AudioOutputEngine.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/audio/AudioOutputEngine.kt) from `2,273` lines to `1,515` lines (`-758` lines / `-33.3%`) while keeping its public constructor, public API, `engineLock` concurrency model, `PlayResumeAbortGuard`, `PlaybackCommandCoalescer`, Safe-Mode defaults, and API 34+ USB mixer cleanup semantics 100% intact.
+   - Extracted 6 cohesive internal collaborators:
+     - [`AudioEngineSeams.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/audio/AudioEngineSeams.kt) (`421` lines): thin internal `AudioOutputSink` (`AndroidAudioOutputSink`), `AudioOutputSinkFactory`, `AudioSpectrumTap`, `PcmDecoderFactory` (`AndroidPcmDecoderFactory`), `AudioRouteControl` (implemented by `AudioRouteAndMixerManager`), `EngineClock`, and `EngineCallbackDispatcher` seams.
+     - [`TrackLoadCoordinator.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/audio/TrackLoadCoordinator.kt) (`345` lines): staged preload handoff and decomposed `loadTrackLocked` (`127` lines -> focused `< 60`-line steps + 1-shot HAL start retry).
+     - [`AudioSafetyReconfigureHandler.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/audio/AudioSafetyReconfigureHandler.kt) (`279` lines): `AUTO_PAUSE`, `MODE_CHANGED_TO_SAFE`, `MODE_CHANGED_TO_BIT_PERFECT`, and paused Safe-Mode route refresh orchestration.
+     - [`DeferredPlayScheduler.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/audio/DeferredPlayScheduler.kt) (`176` lines): `PlayResumeAbortGuard`, bounded USB flapping play-deferral, and coalesced diagnostics scheduling.
+     - [`PlaybackPositionTracker.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/audio/PlaybackPositionTracker.kt) (`170` lines, pure Kotlin, `0` `android.*` imports): head-position, async-flush reset reconciliation, `ROUTE_HEAD_REBASE`, gapless anchor, and active-play-time math.
+     - [`EnginePlaybackMetrics.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/audio/EnginePlaybackMetrics.kt) (`342` lines): latency/underrun/slow-stage/lifecycle telemetry formatting & logging.
+   - Updated [`AudioTrackWriter.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/audio/AudioTrackWriter.kt), [`GaplessPreloadController.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/audio/GaplessPreloadController.kt), [`AudioRouteAndMixerManager.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/audio/AudioRouteAndMixerManager.kt), and [`TurntableScratchRunner.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/audio/TurntableScratchRunner.kt) to run through the thin internal seams.
+   - Re-enabled `LargeClass` in [`config/detekt/detekt.yml`](../config/detekt/detekt.yml) (`active: true`, `allowedLines: 1550`, excluding `**/test/**` and `**/androidTest/**`) with zero baseline suppressions or blanket `@Suppress`.
+2. **Deterministic JVM Audio Coordination & Position Tests (`app/src/test/`):**
+   - [`PlaybackPositionTrackerTest.kt`](../app/src/test/java/com/cangkir/bitperfectplayer/audio/PlaybackPositionTrackerTest.kt) (`6 / 6`, pure Kotlin): verifies position clamping, async flush reset reconciliation, route head rebase continuity (both HAL head reset and preserved head), `500 ms` active-play-time batching/flushing, seamless Track B anchoring, and monotonic underrun deltas.
+   - [`AudioOutputEngineCoordinationTest.kt`](../app/src/test/java/com/cangkir/bitperfectplayer/audio/AudioOutputEngineCoordinationTest.kt) (`5 / 5`, Robolectric fake-seam coordination): verifies (1) rapid burst track switches with stale `loadGeneration` cancellation and `0` leaked decoders/sinks, (2) Play -> `PAUSE_IN_PLACE_KEEP_TRACK` -> HAL head reset -> Resume with continuous `ROUTE_HEAD_REBASE` position progression, (3) `AUTO_PAUSE` superseding an in-flight `play()` and clearing preferred mixer attributes, (4) gapless `SEAMLESS_REUSE` vs format-mismatch `DRAIN_AND_REBUILD`, and (5) Safe-Mode ReplayGain PCM scaling vs unconditional `1.0f` bit-identical PCM bypass in `BIT_PERFECT_OPT_IN`.
+3. **Focused `app/src/androidTest/` Instrumentation Smoke Suite (Zero New Dependencies):**
+   - [`AppLaunchAndPrivacyManifestTest.kt`](../app/src/androidTest/java/com/cangkir/bitperfectplayer/AppLaunchAndPrivacyManifestTest.kt): verifies `com.cangkir.bitperfectplayer.debug` runtime package, confirms zero forbidden permissions (`INTERNET`, `RECORD_AUDIO`, `MANAGE_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE`, `READ_MEDIA_IMAGES`), and launches `MainActivity` cleanly via `ActivityScenario`.
+   - [`RoomDatabaseDeviceMigrationTest.kt`](../app/src/androidTest/java/com/cangkir/bitperfectplayer/RoomDatabaseDeviceMigrationTest.kt): seeds a genuine v1 SQLite database on device, runs `MIGRATION_1_2`..`MIGRATION_4_5` on Android SQLite, verifies v1 data preservation, and verifies v5 `cached_tracks` and `playlists`/`playlist_tracks` CRUD + cascade delete.
+   - [`AudioPipelineSmokeInstrumentedTest.kt`](../app/src/androidTest/java/com/cangkir/bitperfectplayer/AudioPipelineSmokeInstrumentedTest.kt): generates tiny silent 16-bit and 24-bit RIFF/WAV files in cache, verifies `WavPcmDecoder` 16/24-bit decoding/seeking without truncation, and exercises `AudioOutputEngine` in `SAFE_VOLUME_MODE` (`loadTrack` -> `pause` -> `stop` -> `release`) without crashing or ever auto-activating `BIT_PERFECT_OPT_IN`.
+
+### Software Verification Evidence (`./gradlew ktlintCheck detekt testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest --max-workers=2 --no-daemon` — Executed Without `clean`)
+- **Kotlin Formatting (`ktlintCheck` across `main`, `test`, `androidTest`, and Gradle scripts):** **PASS — 0 violations**.
+- **Static Analysis (`detekt` with `LargeClass` active at `allowedLines: 1550`):** **PASS — 0 issues** (0 baselines, 0 rule suppressions added).
+- **Automated JVM Unit & Coordination Tests (`testDebugUnitTest`):** **439 / 439 passed** across **67 test suites** (`0` failed, `0` errors, `0` skipped, `0` `@Ignore`).
+- **Compiler & KSP Warnings (`compileDebugKotlin`, `compileDebugUnitTestKotlin`, `compileDebugAndroidTestKotlin`, `ksp*`):** **0** warnings, **0** errors.
+- **Android Lint (`lintDebug`):** **0 errors**, **0 warnings across all `app/src/` main, test, and androidTest files** (`14` SARIF findings are informational upstream dependency version notices outside `app/src/`).
+- **Strict Offline Privacy Audit (Source + 10 Merged Debug / UnitTest / AndroidTest Manifests — 11 manifests audited):** **PASS — 0 `INTERNET`, 0 `RECORD_AUDIO`, 0 `MANAGE_EXTERNAL_STORAGE`, 0 `WRITE_EXTERNAL_STORAGE`, 0 `READ_MEDIA_IMAGES`**.
+- **Pure-Kotlin Domain Boundary:** **PASS — 0 `android.*` / `androidx.*` imports** in `PlaybackPositionTracker.kt`.
+- **Debug APK (`assembleDebug`):** `app/build/outputs/apk/debug/app-debug.apk` (`21,852,482 bytes` / `20.84 MB`).
+- **Debug Instrumentation Test APK (`assembleDebugAndroidTest`):** `app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk` (`1,157,323 bytes` / `1.10 MB`).
+
+### Unverified Physical Hardware Checks (Not Executed in Software-Only Environment)
+- [ ] **On-Device Instrumentation Suite (`connectedDebugAndroidTest` on POCO F4 / HyperOS Android 14):** Install and execute `AppLaunchAndPrivacyManifestTest`, `RoomDatabaseDeviceMigrationTest`, and `AudioPipelineSmokeInstrumentedTest` on physical hardware (not run in this software-only environment; never simulated with `adb` or emulators).
+- [ ] **Real USB-C DAC & Audio HAL Smoke Check (POCO F4 + KZ EDX Pro 2 USB-C):** Confirm audible Safe-Mode & opt-in Bit-Perfect playback, real USB hot-plug auto-pause + `ROUTE_HEAD_REBASE` recovery, gapless FLAC transitions, and Safe-Mode-only ReplayGain bypass after the `AudioOutputEngine` extraction.
+
+
+---
+
+## 49. `feat/v1.4` Pure-Kotlin OKLCH Multi-Color Extraction Engine & Context-Aware 4-Slot Artwork Palette System (`D13.5`)
+
+### Delivered Architecture & Implementation
+1. **Pure-Kotlin Perceptual Color Math ([`OklchColorMath.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/theme/OklchColorMath.kt), `327` lines, `0` `android.*` / `androidx.*` imports):**
+   - Exact `sRGB <-> Linear RGB <-> OKLab <-> OKLCH` conversions with 14-step hue-preserving chroma bisection (`oklchToSrgbArgb`, `maxInGamutChroma`) so out-of-gamut colors clip chroma without twisting hue.
+   - Exact WCAG 2.1 luminance/contrast solvers (`solveAccessibleDarkThemeAccent`, `solveAccessibleLightText`) with hue-aware bounds preventing chalky pastel washout on deep blues/violets (`240..315 deg`) and muddy olive drift on golds/yellows (`70..115 deg`).
+2. **Multi-Color Perceptual Clustering & Intensity Token Engine ([`ArtworkPaletteExtractor.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/theme/ArtworkPaletteExtractor.kt), `503` lines + [`CoverThemePaletteGenerator.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/theme/CoverThemePaletteGenerator.kt), `426` lines, pure Kotlin):**
+   - Replaced the legacy 1D 36-bucket HSL single-hue histogram with deterministic, seeded, center-weighted OKLab K-Means++ (`k = 5`, `<= 12` iterations on `<= 48x48` pixels, off-main on `Dispatchers.Default`).
+   - Population-weighted scoring (`populationShare^0.75`) prevents tiny neon corner stickers from hijacking dominant artwork themes while extracting genuinely distinct `primaryAccent`, `secondaryAccent`, `highlightPeak`, glow stops, and 3-stop OLED spectrum triad (`ArtworkColorPalette`).
+   - Added `DynamicThemeIntensity` (`SUBTLE` vs `VIBRANT`) mapping cached `ArtworkColorPalette` into contrast-verified `BitPerfectDynamicTokens` (`DynamicThemeTokens`) with zero re-decoding while preserving semantic diagnostic colors (`EmeraldSafe`, `AmberIndicated`, `CoralWarning`).
+3. **Context-Aware 4-Slot Caching, Monochrome-Borrow Policy, & Reactive Coordinator:**
+   - Upgraded [`CoverThemeResolver.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/theme/CoverThemeResolver.kt) and [`CoverThemeColorCache.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/theme/CoverThemeColorCache.kt) (`346` lines) to key entries by `ArtworkThemeCacheKey(sourceKey, EmbeddedArtworkSlot)` (`FRONT_COVER`, `BACK_COVER`, `DISC`, `ARTIST`) inside a bounded `160`-entry `LruCache`, downsampling to `<= 48x48` strictly on `Dispatchers.Default` with lazy single-slot loading (never eagerly decoding unused slots).
+   - Extracted pure-Kotlin [`DynamicThemeCoordinator.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/theme/DynamicThemeCoordinator.kt) (`271` lines, `0` `android.*` / `androidx.*` imports) implementing `DynamicThemeSlotPolicy` (`Vinyl Disc` `DISC` -> borrow `FRONT_COVER`; `Square Cover` `FRONT_COVER` / on-demand `BACK_COVER` -> borrow `FRONT_COVER`; `Artist Detail` `ARTIST` -> borrow oldest-first album `FRONT_COVER`) and delegated dynamic theme state out of [`MainViewModel.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/MainViewModel.kt).
+   - Wired back-cover flip notifications in [`NowPlayingControls.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/nowplaying/NowPlayingControls.kt), [`NowPlayingScreen.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/nowplaying/NowPlayingScreen.kt), and [`BitPerfectAppNav.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/BitPerfectAppNav.kt), and wired `EmbeddedArtworkSlot.ARTIST` + monochrome album fallback in [`ArtistDetailView.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/library/ArtistDetailView.kt).
+4. **Unified Spectrum Palette Extraction ([`SpectrumVisualDsp.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/audio/SpectrumVisualDsp.kt)):**
+   - Removed the duplicated 24-bucket 1D HSL histogram from `AlbumPaletteExtractor`, delegating `extractAccentPalette(...)` directly to `ArtworkPaletteExtractor.extractPalette(...).toSpectrumTriad()`, and wired `NowPlayingScreen` (`SpectrumColorStyle.ALBUM_ADAPTIVE`) directly to `CoverThemeColorCache.resolveSpectrumTriad(...)`.
+5. **New Automated Test Suites (`+15` Tests, `439 -> 454`):**
+   - [`OklchColorMathAndPaletteTest.kt`](../app/src/test/java/com/cangkir/bitperfectplayer/ui/theme/OklchColorMathAndPaletteTest.kt) (`7 / 7`, pure Kotlin): verifies `sRGB <-> OKLCH` round-trip (`<= 1` LSB), hue-preserving gamut clipping (deep blue/violet & warm gold fidelity), multi-color distinct primary/secondary extraction (Blue+Gold, Red+Cyan, Orange+Teal), anti-hijack corner neon resistance, monochrome detection, full `0..360 deg` WCAG 2.1 contrast sweep across both `SUBTLE` and `VIBRANT`, and deterministic `< 5 ms` 48x48 performance.
+   - [`DynamicThemeCoordinatorTest.kt`](../app/src/test/java/com/cangkir/bitperfectplayer/ui/theme/DynamicThemeCoordinatorTest.kt) (`5 / 5`, pure Kotlin): verifies lazy single-slot loading (asserting unused slots are never decoded), monochrome-`DISC`/chromatic-`FRONT`, monochrome-`BACK`/chromatic-`FRONT`, monochrome-`ARTIST`/oldest-album-`FRONT` borrow rules, race-free back-cover flip reset on track skip, and `SUBTLE <-> VIBRANT` switching with `0` extra resolver calls.
+   - [`CoverThemeColorCacheTest.kt`](../app/src/test/java/com/cangkir/bitperfectplayer/ui/theme/CoverThemeColorCacheTest.kt) (`3 / 3`, Robolectric): verifies 4-slot `LruCache` isolation without recycling caller bitmaps, visible-slot spectrum triad borrow, and Artist Detail monochrome album fallback on Android `Bitmap`s.
+
+### Software Verification Evidence (`./gradlew ktlintCheck detekt testDebugUnitTest lintDebug assembleDebug --max-workers=2 --no-daemon` — Executed Without `clean`)
+- **Kotlin Formatting (`ktlintCheck` across `main`, `test`, `androidTest`, and Gradle scripts):** **PASS — 0 violations**.
+- **Static Analysis (`detekt` with `LargeClass` active at `allowedLines: 1550`):** **PASS — 0 issues** (`0` baselines, `0` rule suppressions added).
+- **Automated JVM Unit & Robolectric Tests (`testDebugUnitTest`):** **454 / 454 passed** across **70 test suites** (`0` failed, `0` errors, `0` skipped, `0` `@Ignore`).
+- **Compiler & KSP Warnings (`compileDebugKotlin`, `compileDebugUnitTestKotlin`, `ksp*`):** **0** warnings, **0** errors.
+- **Android Lint (`lintDebug`):** **0 errors**, **0 warnings across all `app/src/` files** (`14` SARIF entries are informational upstream dependency version notices outside `app/src/`).
+- **Strict Offline Privacy Audit (Source + 10 Merged Manifests — 11 manifests audited):** **PASS — 0 `INTERNET`, 0 `RECORD_AUDIO`, 0 `MANAGE_EXTERNAL_STORAGE`, 0 `WRITE_EXTERNAL_STORAGE`, 0 `READ_MEDIA_IMAGES`**.
+- **Pure-Kotlin Domain Boundary:** **PASS — 0 `android.*` / `androidx.*` imports** in `OklchColorMath.kt`, `ArtworkPaletteExtractor.kt`, `CoverThemePaletteGenerator.kt`, `DynamicThemeCoordinator.kt`, `CoverThemeResolver.kt`, and `SpectrumVisualDsp.kt`.
+- **Debug APK (`assembleDebug`):** `app/build/outputs/apk/debug/app-debug.apk` (`22,431,886 bytes` / `21.39 MB`).
+
+### Unverified Physical Hardware Checks (Not Executed in Software-Only Environment)
+- [ ] **Real AMOLED Visual Verification (POCO F4):** Inspect multi-color OKLCH Dynamic Theme rendering (`primaryAccent` + distinct `secondaryAccent`) on real album covers (deep blue/violet, warm gold, high-contrast dual-tone, B&W monochrome), verify smooth live transitions when flipping Square Cover `FRONT_COVER <-> BACK_COVER`, verify Vinyl Disc `DISC` slot extraction vs monochrome `FRONT_COVER` borrow, verify Artist Detail `ARTIST` portrait vs monochrome oldest-album borrow, and confirm `SpectrumColorStyle.ALBUM_ADAPTIVE` matches the visible slot cleanly with zero frame drops on 120 Hz display.
+
+---
+
+## 50. `feat/v1.4` Multi-Color Ambient Dynamic Theme, `Theme Intensity` Setting & Backup, and Frequency-Mapped Album Spectrum + Multi-Color Sparks (`D13.6`)
+
+### Delivered Features & UI Integration
+1. **`DynamicThemeIntensity` (`SUBTLE` vs `VIBRANT`) Persistence, Backup, & Settings UI:**
+   - Defaulted `DynamicThemeIntensity` to `VIBRANT` for fresh installs and legacy backups so multi-color artwork theming is immediately rich while staying strictly WCAG 2.1-verified (`>= 4.5:1` accents, `>= 7.0:1` text, dark background luminance `< 0.05`), with `SUBTLE` available for conservative matte surfaces.
+   - Persisted `dynamic_theme_intensity` in [`UserPreferencesRepository.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/data/UserPreferencesRepository.kt) (DataStore) and wired export/restore in [`LocalBackupCodec.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/data/LocalBackupCodec.kt), [`LocalPersistenceRepository.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/data/LocalPersistenceRepository.kt), and [`LocalBackupRepository.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/data/LocalBackupRepository.kt) with 100% backward compatibility for v1.0–v1.3 `.json` backups.
+   - Wired `dynamicThemeIntensity` through [`SettingsAndBackupCoordinator.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/SettingsAndBackupCoordinator.kt), [`DynamicThemeCoordinator.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/theme/DynamicThemeCoordinator.kt), [`MainViewModel.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/MainViewModel.kt), [`BitPerfectAppNav.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/BitPerfectAppNav.kt), [`LibraryScreen.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/library/LibraryScreen.kt), [`ArtistDetailView.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/library/ArtistDetailView.kt), and [`PlaylistsScreen.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/playlists/PlaylistsScreen.kt).
+   - Added a clean conditional 2-segment `Theme Intensity` (`Subtle` | `Vibrant`) selector directly below `Dynamic Theme` in [`SettingsDisplayAndLibrarySection.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/settings/SettingsDisplayAndLibrarySection.kt) & [`SettingsScreen.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/settings/SettingsScreen.kt), rendered strictly when `Dynamic Theme` is enabled.
+2. **Multi-Color `BitPerfectPlayerTheme` & GPU-Friendly Ambient Atmospheric Glow:**
+   - Extended [`Theme.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/theme/Theme.kt) with `300 ms`-animated `BitPerfectExtendedColors` (`highlightPeak`, `glowPrimary`, `glowSecondary`, `spectrumLow`, `spectrumMid`, `spectrumHigh`, `isDynamicActive`, `intensity`) via `LocalBitPerfectExtendedColors`, keeping `EmeraldSafe`, `AmberIndicated`, and `CoralWarning` strictly invariant.
+   - Created [`AmbientAtmosphericGlow.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/theme/AmbientAtmosphericGlow.kt) (`AmbientNowPlayingGlow` & `AmbientArtistHeroWash`) using `Modifier.drawWithCache` + dual offset `Brush.radialGradient` shaders (zero `RenderEffect` blur, zero per-frame allocations at 120 Hz), wired behind `Vinyl Disc` & `Square Cover` in [`NowPlayingScreen.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/nowplaying/NowPlayingScreen.kt) (fading smoothly to matte obsidian before track metadata/format specs) and behind `ArtistHeroBanner` in [`ArtistDetailView.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/library/ArtistDetailView.kt) (isolated from the playing track's theme).
+3. **Frequency-Mapped Multi-Color `Spectrum Style = Album` & Per-Band `Kinetic Sparks`:**
+   - Updated [`ArtworkPaletteExtractor.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/theme/ArtworkPaletteExtractor.kt), [`SpectrumVisualDsp.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/audio/SpectrumVisualDsp.kt), [`CoverThemeColorCache.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/theme/CoverThemeColorCache.kt), [`NowPlayingControls.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/nowplaying/NowPlayingControls.kt), and [`NowPlayingScreen.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/nowplaying/NowPlayingScreen.kt) to pass 4-stop `[spectrumLow, spectrumMid, spectrumHigh, highlightPeak]` palettes across both `RadialSpectrumRing` (Vinyl Disc) and `CompactSpectrumBarStrip` (Square Cover):
+     - Bass (`0.0f`) -> `spectrumLow`, Mid (`0.5f`) -> `spectrumMid` (`primaryAccent`), Treble (`1.0f`) -> `spectrumHigh` (`secondaryAccent` -> `highlightPeak` at high amplitude).
+     - `KineticSparkPool.emitFromBands(...)` passes per-bin beat-peak energy into `SpectrumColorMapper.resolveSparkColorArgb(...)` so sparks inherit the exact frequency-band color of the launching bin and shimmer toward `highlightPeak` with `0` allocations (`MAX_SPARKS = 64` preserved), while `Studio` and `Prism` remain untouched.
+4. **New Automated Tests (`+8` Tests, `454 -> 462`):**
+   - [`PersistenceAndPreferencesTest.kt`](../app/src/test/java/com/cangkir/bitperfectplayer/data/PersistenceAndPreferencesTest.kt): verifies DataStore persistence and enum fallbacks for `DynamicThemeIntensity` (default `VIBRANT`).
+   - [`LocalBackupCodecTest.kt`](../app/src/test/java/com/cangkir/bitperfectplayer/data/LocalBackupCodecTest.kt): verifies `dynamicThemeIntensity` JSON round-trip and 100% backward compatibility with legacy v1.3 `.json` backups.
+   - [`SpectrumVisualDspTest.kt`](../app/src/test/java/com/cangkir/bitperfectplayer/audio/SpectrumVisualDspTest.kt): verifies 4-stop Bass/Mid/Treble + `highlightPeak` Album spectrum mapping and per-band `KineticSparkPool` spark color inheritance + peak brightening.
+   - [`DynamicThemeAndSpectrumUiTest.kt`](../app/src/test/java/com/cangkir/bitperfectplayer/ui/DynamicThemeAndSpectrumUiTest.kt) (`4 / 4`, Robolectric + Compose UI): verifies conditional `Theme Intensity` visibility & selection in `SettingsScreen`, `BitPerfectPlayerTheme` extended animated tokens + invariant diagnostic colors, `NowPlayingScreen` ambient glow + Vinyl/Square/Back-cover flip transitions, and `ArtistDetailView` isolated `ARTIST` theme + ambient hero wash.
+
+### Software Verification Evidence (`./gradlew ktlintCheck detekt testDebugUnitTest lintDebug assembleDebug --max-workers=2 --no-daemon` — Executed Without `clean`)
+- **Kotlin Formatting (`ktlintCheck` across `main`, `test`, `androidTest`, and Gradle scripts):** **PASS — 0 violations**.
+- **Static Analysis (`detekt` with `LargeClass` active at `allowedLines: 1550`):** **PASS — 0 issues** (`0` baselines, `0` rule suppressions added).
+- **Automated JVM Unit & Robolectric/Compose UI Tests (`testDebugUnitTest`):** **462 / 462 passed** across **71 test suites** (`0` failed, `0` errors, `0` skipped, `0` `@Ignore`).
+- **Compiler & KSP Warnings (`compileDebugKotlin`, `compileDebugUnitTestKotlin`, `ksp*`):** **0** warnings, **0** errors.
+- **Android Lint (`lintDebug`):** **0 errors**, **0 warnings across all `app/src/` files** (`14` SARIF entries are informational upstream dependency version notices outside `app/src/`).
+- **Strict Offline Privacy Audit (Source + 10 Merged Manifests — 11 manifests audited):** **PASS — 0 `INTERNET`, 0 `RECORD_AUDIO`, 0 `MANAGE_EXTERNAL_STORAGE`, 0 `WRITE_EXTERNAL_STORAGE`, 0 `READ_MEDIA_IMAGES`**.
+- **Pure-Kotlin Domain Boundary:** **PASS — 0 `android.*` / `androidx.*` imports** in `PersistenceModels.kt`, `LocalBackupCodec.kt`, `OklchColorMath.kt`, `ArtworkPaletteExtractor.kt`, `CoverThemePaletteGenerator.kt`, `DynamicThemeCoordinator.kt`, `CoverThemeResolver.kt`, and `SpectrumVisualDsp.kt`.
+- **Debug APK (`assembleDebug`):** `app/build/outputs/apk/debug/app-debug.apk` (`22,432,869 bytes` / `21.39 MB`).
+
+### Unverified Physical Hardware Checks (Not Executed in Software-Only Environment)
+- [ ] **Real 120 Hz AMOLED Visual & Frame-Pacing Audit (POCO F4):** Inspect `Subtle` vs `Vibrant` ambient glow appearance behind `Vinyl Disc`, `Square Cover` (including live Front <-> Back flip), and `ArtistDetailView` hero banner; confirm zero frame drops during simultaneous 120 Hz vinyl rotation + `Album` radial spectrum + multi-color Kinetic Sparks; verify crisp legibility of `FLAC · 24-bit · 96,000 Hz` and `Safe Mode` / `Indicated` / `Unverifiable` indicators over vibrant covers.
+
+---
+
+## 51. `feat/v1.4` UI Navigation/Library Modularization, `README.md` Drift Cleanup, Version Bump to `v1.4` (`versionCode = 5`), & Full Pre-Release Gate (`D13.7`)
+
+### Summary of Changes
+1. **Modularized Oversized Navigation & Library UI Files (Zero Visual, Semantic, or Behavioral Regressions):**
+   - **`BitPerfectAppNav.kt` (`1,133` on `main` / `1,153` pre-split -> `451` lines):**
+     - Extracted [`RootPagerNavigator.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/RootPagerNavigator.kt) (`22` lines, preserving `com.cangkir.bitperfectplayer.ui` package visibility for existing UI tests).
+     - Created `app/src/main/java/com/cangkir/bitperfectplayer/ui/navigation/` containing [`NavigationChrome.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/navigation/NavigationChrome.kt) (`316` lines — `AppNavRoutes`, `TopLevelTab`, `RootGlobalOverlays`, `AdaptiveTopLevelNavigationFrame`, `BitPerfectBottomNavBar`, `BitPerfectNavigationRail`), [`AppDestinations.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/navigation/AppDestinations.kt) (`331` lines — `RootNavigationActions`, `RootShellUiState`, and destination wiring), and [`RootMainShellPager.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/navigation/RootMainShellPager.kt) (`151` lines — nested 3-page outer & inner `HorizontalPager` container).
+   - **`ArtistDetailView.kt` (`964` on `main` / `1,008` pre-split -> `356` lines):**
+     - Extracted [`ArtistHeroBanner.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/library/ArtistHeroBanner.kt) (`365` lines), [`ArtistOverflowMenu.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/library/ArtistOverflowMenu.kt) (`179` lines), and [`ArtistAlbumsCarousel.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/library/ArtistAlbumsCarousel.kt) (`238` lines).
+   - **`LibraryGroupViews.kt` (`908` on `main` / `909` pre-split -> `135` lines):**
+     - Extracted [`ArtistsTabList.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/library/ArtistsTabList.kt) (`327` lines), [`AlbumsTabList.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/library/AlbumsTabList.kt) (`304` lines), and [`FoldersTabList.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/library/FoldersTabList.kt) (`244` lines), leaving `LibraryGroupViews.kt` focused on shared `GroupDetailTrackList` and `GroupEmptyState`.
+2. **Streamlined `README.md`, Updated `SPEC.md` & `DECISIONS.md`, and Bumped Version to `v1.4` (`versionCode = 5`):**
+   - Preserved `README.md`'s opening summary and 2x4 `## Screenshots` HTML showcase table (`docs/screenshots/*.png`) intact while removing brittle internal decision IDs, exact millisecond tuning constants, raw class-name dumps, and hardcoded test counts; added concise `v1.4` highlights, updated the package tree (`ui/navigation/`, `androidTest/`), and bumped displayed metadata to `1.4` / `5`.
+   - Updated [`app/build.gradle.kts`](../app/build.gradle.kts) to `versionCode = 5`, `versionName = "1.4"` (preserving `debug` `.debug` / `-dev` side-by-side configuration, `compileSdk = 37`, `targetSdk = 37`, `minSdk = 26`, and R8 `release { optimization { ... } }`), replaced the `"1.3"` fallback literal in [`SettingsScreen.kt`](../app/src/main/java/com/cangkir/bitperfectplayer/ui/settings/SettingsScreen.kt) with `BuildConfig.VERSION_NAME`, updated [`LocalDiagnosticLoggerTest.kt`](../app/src/test/java/com/cangkir/bitperfectplayer/diagnostics/LocalDiagnosticLoggerTest.kt) for `1.4-dev` / `versionCode = 5`, and updated [`SPEC.md`](../SPEC.md) (Section 10) and [`DECISIONS.md`](../DECISIONS.md) (`D13.7`).
+
+### `main` -> `feat/v1.4` Architecture Line-Count Reductions
+
+| File | `main` (`v1.3`) | `feat/v1.4` | Delta |
+| :--- | ---: | ---: | ---: |
+| `AudioOutputEngine.kt` | `1,868` | `1,515` | `-353` |
+| `MainViewModel.kt` | `938` | `374` | `-564` |
+| `BitPerfectAppNav.kt` | `1,133` | `451` | `-682` |
+| `ArtistDetailView.kt` | `964` | `356` | `-608` |
+| `LibraryGroupViews.kt` | `908` | `135` | `-773` |
+
+### Full Pre-Release Software Verification Gate (`./gradlew ktlintCheck detekt testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest assembleRelease --max-workers=2 --no-daemon` — Executed Without `clean`)
+- **Kotlin Formatting (`ktlintCheck` across `main`, `test`, `androidTest`, and Kotlin scripts):** **PASS — 0 violations**.
+- **Static Analysis (`detekt` with `LargeClass` active at `allowedLines: 1550`):** **PASS — 0 issues** (`0` baselines, `0` rule suppressions).
+- **JVM Unit & Robolectric Compose UI Tests (`testDebugUnitTest`):** **462 / 462 passed** across **71 test suites** (`0` failed, `0` errors, `0` skipped, `0` `@Ignore`).
+- **Compiler, KSP, & R8 Warnings (`compileDebugKotlin`, `compileReleaseKotlin`, `compileDebugUnitTestKotlin`, `compileDebugAndroidTestKotlin`, `ksp*`, `minifyReleaseWithR8`):** **0** warnings, **0** errors.
+- **Android Lint (`lintDebug` + `lintVitalRelease`):** **0 errors**, **0 warnings across all `app/src/` files** (`14` SARIF entries are solely upstream dependency version notices outside `app/src/`).
+- **Strict Offline Privacy Audit (XML `<uses-permission>` inspection across source + 10 intermediate/merged manifests — 11 manifests total, including both `debug` and `release` merged manifests):** **PASS — 0 `INTERNET`, 0 `RECORD_AUDIO`, 0 `MANAGE_EXTERNAL_STORAGE`, 0 `WRITE_EXTERNAL_STORAGE`, 0 `READ_MEDIA_IMAGES`**.
+- **Merged Manifest Versioning:**
+  - Debug: `versionCode = 5`, `versionName = "1.4-dev"` (`com.cangkir.bitperfectplayer.debug`)
+  - Release: `versionCode = 5`, `versionName = "1.4"` (`com.cangkir.bitperfectplayer`)
+- **Build Artifacts Verified:**
+  - `app/build/outputs/apk/debug/app-debug.apk`: `21,950,845` bytes (`20.93 MB`)
+  - `app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`: `1,157,323` bytes (`1.10 MB`)
+  - `app/build/outputs/apk/release/app-release-unsigned.apk`: `3,275,752` bytes (`3.12 MB`)
+  - `app/build/outputs/mapping/release/mapping.txt`: `38,734,616` bytes (`36.94 MB`)
+
+### Unverified Physical Hardware Checks (Pending Real POCO F4 + KZ EDX Pro 2 USB-C Testing Before Tagging `v1.4`)
+- [ ] Run on-device `androidTest` instrumentation smoke suite (`AppLaunchAndPrivacyManifestTest`, `AudioPipelineSmokeInstrumentedTest`, `RoomDatabaseDeviceMigrationTest`) on POCO F4.
+- [ ] Verify real USB-C DAC attach/detach `AUTO_PAUSE`, `SAFE_VOLUME_MODE` default, explicit `BIT_PERFECT_OPT_IN` warning dialog, and Android 14+ HyperOS `MIXER_BEHAVIOR_BIT_PERFECT` / `MIXER_BEHAVIOR_DEFAULT` behavior.
+- [ ] Visually audit 120 Hz AMOLED `Subtle` vs `Vibrant` ambient glow, 4-slot artwork adaptation (`FRONT_COVER`, `BACK_COVER`, `DISC`, `ARTIST`), and frequency-mapped `Album` Spectrum + multi-color `Kinetic Sparks` with zero jank.

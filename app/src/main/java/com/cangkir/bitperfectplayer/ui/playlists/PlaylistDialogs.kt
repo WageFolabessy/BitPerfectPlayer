@@ -84,8 +84,8 @@ internal fun PlaylistNameDialog(
 }
 
 /**
- * Reusable dialog shared by LibraryScreen (3-dot menu) and NowPlayingScreen to add a track
- * to an existing playlist or create a brand-new playlist in one step.
+ * Reusable single-track overload delegating to the batch [AddToPlaylistDialog] so existing callers
+ * and UI tests continue to work without modification.
  */
 @Composable
 fun AddToPlaylistDialog(
@@ -95,8 +95,32 @@ fun AddToPlaylistDialog(
     onCreateAndAdd: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    AddToPlaylistDialog(
+        tracks = listOf(track),
+        playlists = playlists,
+        onSelectPlaylist = onSelectPlaylist,
+        onCreateAndAdd = onCreateAndAdd,
+        onDismiss = onDismiss,
+    )
+}
+
+/**
+ * Reusable dialog shared by Library, Playlists, and Now Playing to add one or more tracks to an
+ * existing playlist or create a brand-new playlist in one step.
+ */
+@Composable
+fun AddToPlaylistDialog(
+    tracks: List<PlaybackTrack>,
+    playlists: List<ResolvedPlaylist>,
+    onSelectPlaylist: (ResolvedPlaylist) -> Unit,
+    onCreateAndAdd: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    if (tracks.isEmpty()) return
     var creatingNew by remember { mutableStateOf(playlists.isEmpty()) }
     var newName by remember { mutableStateOf("") }
+    val isSingleTrack = tracks.size == 1
+    val subtitleText = if (isSingleTrack) tracks.first().title else "${tracks.size} selected tracks"
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -109,7 +133,7 @@ fun AddToPlaylistDialog(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = track.title,
+                    text = subtitleText,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -147,12 +171,8 @@ fun AddToPlaylistDialog(
                             key = { "pick_pl_${it.id}" },
                             contentType = { "playlist_picker_row" },
                         ) { playlist ->
-                            val alreadyAdded = remember(
-                                track.uriString,
-                                track.contentFingerprint,
-                                playlist.entries,
-                            ) {
-                                PlaylistMembershipPolicy.isTrackInPlaylist(track, playlist)
+                            val overlap = remember(tracks, playlist.entries) {
+                                PlaylistMembershipPolicy.countOverlapWithPlaylist(tracks, playlist)
                             }
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 Row(
@@ -173,7 +193,7 @@ fun AddToPlaylistDialog(
                                         modifier = Modifier.weight(1f),
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    if (alreadyAdded) {
+                                    if (isSingleTrack && overlap.allAlreadyInPlaylist) {
                                         Icon(
                                             imageVector = Icons.Filled.Check,
                                             contentDescription = "Already added to ${playlist.name}",
@@ -185,6 +205,31 @@ fun AddToPlaylistDialog(
                                             text = "Added",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                    } else if (overlap.allAlreadyInPlaylist) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = "All selected tracks already added to ${playlist.name}",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "All added",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                    } else if (overlap.alreadyInPlaylistCount > 0) {
+                                        Text(
+                                            text = "${overlap.alreadyInPlaylistCount}/${overlap.totalCandidateCount} added",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             softWrap = false,
                                         )
