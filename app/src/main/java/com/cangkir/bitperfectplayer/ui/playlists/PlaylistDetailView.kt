@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -82,6 +83,7 @@ internal fun PlaylistDetailView(
     onCommitOrder: (List<Long>) -> Unit = {},
     onRemoveEntry: (ResolvedPlaylistEntry) -> Unit,
     onExport: () -> Unit,
+    onAddSongs: () -> Unit = {},
     onToggleFavorite: (PlaybackTrack) -> Unit = {},
     onEnqueueNext: (PlaybackTrack) -> Unit = {},
     onEnqueueTrack: (PlaybackTrack) -> Unit = {},
@@ -123,6 +125,13 @@ internal fun PlaylistDetailView(
             },
             overflowContentDescription = "Queue options for ${playlist.name}",
         ) { dismiss ->
+            DropdownMenuItem(
+                text = { Text("Add Songs") },
+                onClick = {
+                    dismiss()
+                    onAddSongs()
+                },
+            )
             DropdownMenuItem(
                 text = { Text("Play Next") },
                 onClick = {
@@ -173,11 +182,24 @@ internal fun PlaylistDetailView(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Add tracks from the 3-dot menu in Library or from Now Playing.",
+                    text = "Pick songs from your library or add tracks from the 3-dot menu.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
+                Spacer(modifier = Modifier.height(16.dp))
+                Button(
+                    onClick = onAddSongs,
+                    modifier = Modifier.sizeIn(minHeight = 48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Add Songs", maxLines = 1, softWrap = false)
+                }
             }
             return
         }

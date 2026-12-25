@@ -421,6 +421,7 @@ internal fun MostPlayedDetailView(
     onShuffleTracks: (List<PlaybackTrack>) -> Unit = { tracks -> onPlayTracks(tracks.shuffled(), 0) },
     onEnqueueAllNext: (List<PlaybackTrack>) -> Unit,
     onEnqueueAll: (List<PlaybackTrack>) -> Unit,
+    onAddAllToPlaylist: (List<PlaybackTrack>) -> Unit = {},
     onToggleFavorite: (PlaybackTrack) -> Unit = {},
     onEnqueueNext: (PlaybackTrack) -> Unit = {},
     onEnqueueTrack: (PlaybackTrack) -> Unit = {},
@@ -448,6 +449,13 @@ internal fun MostPlayedDetailView(
             onShuffle = { if (tracks.isNotEmpty()) onShuffleTracks(tracks) },
             overflowContentDescription = "Most Played queue actions",
         ) { dismiss ->
+            DropdownMenuItem(
+                text = { Text("Add All to Playlist") },
+                onClick = {
+                    dismiss()
+                    onAddAllToPlaylist(tracks)
+                },
+            )
             DropdownMenuItem(
                 text = { Text("Play Next") },
                 onClick = {

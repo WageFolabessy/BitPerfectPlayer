@@ -25,6 +25,7 @@ import com.cangkir.bitperfectplayer.ui.settings.SettingsScreen
 @Stable
 internal data class RootNavigationActions(
     val openAddToPlaylist: (PlaybackTrack) -> Unit,
+    val openAddTracksToPlaylist: (List<PlaybackTrack>) -> Unit,
     val openNowPlaying: () -> Unit,
     val openQueue: () -> Unit,
     val openDiagnostics: () -> Unit,
@@ -70,6 +71,7 @@ internal fun BitPerfectLibraryDestination(
         onSetTrackSort = viewModel.library::setTrackSort,
         onSetGroupSort = viewModel.library::setGroupSort,
         onAddToPlaylist = actions.openAddToPlaylist,
+        onAddTracksToPlaylist = actions.openAddTracksToPlaylist,
         onShowTrackInfo = viewModel.library::openTrackInfo,
         onToggleFavorite = { track -> viewModel.library.toggleFavorite(track) },
         onToggleFavoriteFromFavorites = { track ->
@@ -124,6 +126,9 @@ internal fun BitPerfectPlaylistsDestination(
         },
         onExportPlaylist = viewModel.playlists::exportPlaylistToM3u8,
         onImportPlaylist = viewModel::importPlaylistFromM3u8,
+        libraryTracks = shellState.libraryState.allSongs,
+        onAddTracksToPlaylist = viewModel.playlists::addTracksToPlaylist,
+        onOpenBatchAddToPlaylist = actions.openAddTracksToPlaylist,
         onOpenQueue = actions.openQueue,
         favoriteTrackUris = shellState.favoriteTrackUris,
         favoriteFingerprints = shellState.libraryState.favoriteFingerprints,

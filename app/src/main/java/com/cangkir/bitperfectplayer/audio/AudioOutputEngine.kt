@@ -1291,13 +1291,36 @@ class AudioOutputEngine internal constructor(
         if (!sinkFactory.isGenerationActive(state.expectedGeneration)) return false
         scratchRunner.accumulateActivePlayTime(state, forceFlush = true)
         logUnderrunDeltaIfAny(state.currentSink, trigger = "eos")
-        val preloaded = preloadController.pollSeamlessPreloadedTrack(state.currentFormat, state.expectedGeneration)
-        if (preloaded != null) return applySeamlessGaplessTransitionInLoop(state, preloaded)
+        val eosPreload = preloadController.pollEndOfStreamPreloadedTrack(state.currentFormat, state.expectedGeneration)
+        if (eosPreload is EndOfStreamPreloadResult.SeamlessReuse) {
+            return applySeamlessGaplessTransitionInLoop(state, eosPreload.track)
+        }
+        val preservedForRebuild = eosPreload is EndOfStreamPreloadResult.PreserveForRebuild
         if (scratchRunner.drainTrackAtEndOfStream(state)) return true
         if (sinkFactory.isGenerationActive(state.expectedGeneration)) {
             _playbackPositionMs.value = state.durationMs.takeIf { it > 0L } ?: _playbackPositionMs.value
-            _state.update { it.copy(status = PlaybackStatus.COMPLETED) }
-            callbackDispatcher.post { onTrackCompleted?.invoke() }
+            val completedGeneration = state.expectedGeneration
+            val callback = onTrackCompleted
+            if (callback == null) {
+                if (preservedForRebuild) {
+                    preloadController.clearPreloadedForGenerationLocked(completedGeneration)
+                }
+                _state.update { it.copy(status = PlaybackStatus.COMPLETED) }
+            } else {
+                callbackDispatcher.post {
+                    if (!sinkFactory.isGenerationActive(completedGeneration)) return@post
+                    try {
+                        callback.invoke()
+                    } finally {
+                        if (sinkFactory.isGenerationActive(completedGeneration)) {
+                            if (preservedForRebuild) {
+                                preloadController.clearPreloadedForGenerationLocked(completedGeneration)
+                            }
+                            _state.update { it.copy(status = PlaybackStatus.COMPLETED) }
+                        }
+                    }
+                }
+            }
         }
         return false
     }

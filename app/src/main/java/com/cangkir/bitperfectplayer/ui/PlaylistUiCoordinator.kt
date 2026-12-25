@@ -4,6 +4,7 @@ import android.net.Uri
 import com.cangkir.bitperfectplayer.audio.PlaybackTrack
 import com.cangkir.bitperfectplayer.data.PlaylistTrackEntity
 import com.cangkir.bitperfectplayer.library.AddTrackToPlaylistOutcome
+import com.cangkir.bitperfectplayer.library.PlaylistMembershipPolicy
 import com.cangkir.bitperfectplayer.library.PlaylistStore
 import com.cangkir.bitperfectplayer.library.PlaylistsUiSnapshot
 import com.cangkir.bitperfectplayer.library.ResolvedPlaylist
@@ -50,6 +51,54 @@ class PlaylistUiCoordinator(
                 }
                 .onFailure { err ->
                     messageEmitter.emitSnackbar(err.message ?: "Unable to create playlist")
+                }
+        }
+    }
+
+    fun createPlaylistAndAddTracks(name: String, tracks: List<PlaybackTrack>) {
+        if (tracks.isEmpty()) {
+            createPlaylist(name)
+            return
+        }
+        scope.launch {
+            val clean = name.trim()
+            playlistStore.createPlaylist(clean)
+                .onSuccess { newId ->
+                    playlistStore.addTracksToPlaylistUnique(newId, tracks)
+                        .onSuccess { summary ->
+                            messageEmitter.emitSnackbar(
+                                PlaylistMembershipPolicy.formatBatchAddSnackbarMessage(
+                                    playlistName = clean,
+                                    summary = summary,
+                                    singleTrackTitle = tracks.singleOrNull()?.title,
+                                ),
+                            )
+                        }
+                        .onFailure { err ->
+                            messageEmitter.emitSnackbar(err.message ?: "Created \"$clean\" but failed to add tracks")
+                        }
+                }
+                .onFailure { err ->
+                    messageEmitter.emitSnackbar(err.message ?: "Unable to create playlist")
+                }
+        }
+    }
+
+    fun addTracksToPlaylist(playlistId: Long, playlistName: String, tracks: List<PlaybackTrack>) {
+        if (tracks.isEmpty()) return
+        scope.launch {
+            playlistStore.addTracksToPlaylistUnique(playlistId, tracks)
+                .onSuccess { summary ->
+                    messageEmitter.emitSnackbar(
+                        PlaylistMembershipPolicy.formatBatchAddSnackbarMessage(
+                            playlistName = playlistName,
+                            summary = summary,
+                            singleTrackTitle = tracks.singleOrNull()?.title,
+                        ),
+                    )
+                }
+                .onFailure { err ->
+                    messageEmitter.emitSnackbar(err.message ?: "Unable to add tracks to playlist")
                 }
         }
     }

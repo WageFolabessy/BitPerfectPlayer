@@ -194,7 +194,12 @@ private fun ArtistAlbumCard(
 }
 
 @Composable
-internal fun ArtistTracksSectionHeader(trackCount: Int, sortLabel: String, onOpenSort: () -> Unit) {
+internal fun ArtistTracksSectionHeader(
+    trackCount: Int,
+    sortLabel: String,
+    onOpenSort: () -> Unit,
+    onEnterSelectionMode: (() -> Unit)? = null,
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -224,6 +229,9 @@ internal fun ArtistTracksSectionHeader(trackCount: Int, sortLabel: String, onOpe
                     style = MaterialTheme.typography.labelMedium,
                     color = TextMuted,
                 )
+            }
+            if (onEnterSelectionMode != null) {
+                InlineSelectTriggerButton(onClick = onEnterSelectionMode)
             }
             InlineSortTriggerButton(
                 label = sortLabel,

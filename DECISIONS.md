@@ -858,3 +858,27 @@ This file records autonomous architectural, dependency, and environment decision
 - **Rationale:**
   - Brings every navigation and library UI file cleanly below `< 500` / `< 450` lines with cohesive single-responsibility ownership, zero visual/behavioral/test-tag regression, and zero linter workarounds, while keeping `README.md` durable and reader-friendly across releases.
 - **Rejected Alternatives:** Leaving monolithic 900–1,150-line UI files intact; moving top-level symbols across packages in ways that break existing test imports; keeping fragile hardcoded test counts and internal tuning numbers inside `README.md`.
+
+---
+
+## `D13.8` — Cross-Rate Preload Handoff, Unified `SEEK_LATENCY` Schema, & Batch Playlist Selection (2026-12-25)
+- **Context:**
+  - Real-device `v1.4-dev` logs (`2026-12-04` to `2026-12-25`, POCO F4 API 34) revealed two polish items: (1) during cross-sample-rate transitions (`44.1 kHz <-> 192 kHz`), `GaplessPreloadController.pollSeamlessPreloadedTrack` closed the already pre-opened decoder when `GaplessTransitionPolicy.decide` returned `DRAIN_AND_REBUILD`, forcing `loadTrack` after drain to reopen `MediaCodec` and re-scan ReplayGain (`preloaded=false`); and (2) `EnginePlaybackMetrics.logPausedSeekLatency` emitted `targetMs`/`actualMs`/`state=paused` whereas `TurntableScratchRunner` emitted `targetPosMs`/`actualPosMs`/`wasPlaying`.
+  - User feedback on `v1.4` requested picking multiple specific songs or all songs into playlists in one flow instead of repeating the single-track 3-dot `Add to Playlist` menu.
+- **Decision:**
+  1. **Cross-Rate Preload Preservation (`GaplessPreloadController.kt`, `AudioOutputEngine.kt`):**
+     - Replaced `pollSeamlessPreloadedTrack` with `pollEndOfStreamPreloadedTrack` returning `EndOfStreamPreloadResult` (`SeamlessReuse`, `PreserveForRebuild`, `None`).
+     - When `DRAIN_AND_REBUILD` applies while gapless is enabled, the pre-opened decoder stays staged inside `GaplessPreloadController` so the imminent post-drain `loadTrack` claims it immediately (`preloaded=true`, `decoderOpenMs=0`, `rgScanMs=0`).
+     - In `handleEndOfStreamInLoop`, `onTrackCompleted` runs before `COMPLETED` is published; if no successor generation starts (sleep timer end-of-track, end of queue, or standalone unit-test callbacks), `clearPreloadedForGenerationLocked` closes the unused decoder and clears `queuedNextRequest` strictly for that generation before publishing `COMPLETED`.
+  2. **Unified `SEEK_LATENCY` Telemetry (`EnginePlaybackMetrics.kt`):**
+     - Updated `logPausedSeekLatency` to emit `seekMs`, `targetPosMs`, `actualPosMs`, and `wasPlaying=false` matching `TurntableScratchRunner`.
+  3. **Batch Playlist Insertion & Multi-Select UX (`PlaylistMembershipPolicy.kt`, `TrackSelectionPolicy.kt`, `PlaylistTrackPickerSheet.kt`, `LibrarySelectionControls.kt`):**
+     - Added pure-Kotlin batch deduplication (`filterUniqueTracksToAdd`, filtering both persisted and intra-batch duplicates by normalized SHA-256 fingerprint or trimmed URI — never bare filename), overlap counting, and snackbar formatting in `PlaylistMembershipPolicy`.
+     - Added `TrackSelectionPolicy` (pure Kotlin) for `toggleUri`, `areAllVisibleSelected`, `toggleAllVisible` (preserves off-filter selections), `resolveOrderedSelection`, and `pruneMissing`.
+     - Added `PlaylistStore.addTracksToPlaylistUnique` (`PlaylistRepository` + `PlaylistUiCoordinator.addTracksToPlaylist` / `createPlaylistAndAddTracks`).
+     - Kept the single-track `AddToPlaylistDialog(track, ...)` overload delegating to the batch `AddToPlaylistDialog(tracks, ...)` overload with `"N selected tracks"`, `"X/Y added"`, and `"All added"` badges.
+     - Added `PlaylistTrackPickerSheet` (`+ Add Songs` in `PlaylistDetailView` top bar, overflow menu, and empty state) and Library multi-select (`Select tracks` button, row long-press, `LibrarySelectionTopAppBar` with `Select All`/`Clear` and batch add, `BackHandler` priority, pager swipe lock during selection, and `"Add All to Playlist"` on Album/Artist/Folder/Most Played detail menus).
+- **Rationale:**
+  - Eliminates wasted decoder reopen + ReplayGain scan overhead on mixed-sample-rate queues with zero leak risk, standardizes seek telemetry parsing across playing and paused states, and delivers fast batch playlist curation with zero new dependencies or permissions and 100% backward compatibility with existing UI tests.
+- **Rejected Alternatives:** Closing cross-rate preloaded decoders at EOS and relying on `loadTrack` to re-decode; matching playlist duplicates on bare filenames; adding batch helpers directly onto `MainViewModel.kt` instead of `PlaylistUiCoordinator`; introducing an external multi-select or bottom-sheet library.
+

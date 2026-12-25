@@ -311,9 +311,9 @@ internal class EnginePlaybackMetrics(
         diagnosticLogger?.logPerf("SEEK_LATENCY") {
             linkedMapOf(
                 "seekMs" to elapsedSince(seekStartMs),
-                "targetMs" to targetMs,
-                "actualMs" to actualMs,
-                "state" to "paused",
+                "targetPosMs" to targetMs,
+                "actualPosMs" to actualMs,
+                "wasPlaying" to false,
             )
         }
     }

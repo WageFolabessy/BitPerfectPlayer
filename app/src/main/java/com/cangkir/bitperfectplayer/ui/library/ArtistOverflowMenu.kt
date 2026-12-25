@@ -49,6 +49,7 @@ internal fun ArtistOverflowMenu(
     onResetPhoto: () -> Unit,
     onEnqueueAllNext: () -> Unit,
     onEnqueueAll: () -> Unit,
+    onAddAllToPlaylist: (() -> Unit)? = null,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     Box {
@@ -87,6 +88,15 @@ internal fun ArtistOverflowMenu(
                     )
                 }
                 if (hasTracks) {
+                    if (onAddAllToPlaylist != null) {
+                        DropdownMenuItem(
+                            text = { Text("Add All to Playlist") },
+                            onClick = {
+                                menuExpanded = false
+                                onAddAllToPlaylist()
+                            },
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text("Play Next") },
                         onClick = {

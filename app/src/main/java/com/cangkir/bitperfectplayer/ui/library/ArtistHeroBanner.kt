@@ -189,6 +189,7 @@ internal fun ArtistHeroBanner(
     onResetPhoto: () -> Unit,
     onEnqueueAllNext: () -> Unit,
     onEnqueueAll: () -> Unit,
+    onAddAllToPlaylist: (() -> Unit)? = null,
 ) {
     val backgroundColor = MaterialTheme.colorScheme.background
     val heroBitmap = resolvedHero.bitmap
@@ -359,6 +360,7 @@ internal fun ArtistHeroBanner(
                 onResetPhoto = onResetPhoto,
                 onEnqueueAllNext = onEnqueueAllNext,
                 onEnqueueAll = onEnqueueAll,
+                onAddAllToPlaylist = onAddAllToPlaylist,
             )
         }
     }

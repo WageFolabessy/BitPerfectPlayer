@@ -101,7 +101,7 @@ internal val TOP_LEVEL_TABS = listOf(
 internal fun RootGlobalOverlays(
     viewModel: MainViewModel,
     playlistsState: PlaylistsUiSnapshot,
-    trackPendingAddToPlaylist: PlaybackTrack?,
+    tracksPendingAddToPlaylist: List<PlaybackTrack>,
     onDismissAddToPlaylist: () -> Unit,
     trackInfoState: TrackTechnicalInfo?,
     uiSnackbarMessage: UiSnackbarMessage?,
@@ -124,21 +124,21 @@ internal fun RootGlobalOverlays(
         }
     }
 
-    trackPendingAddToPlaylist?.let { targetTrack ->
+    if (tracksPendingAddToPlaylist.isNotEmpty()) {
         AddToPlaylistDialog(
-            track = targetTrack,
+            tracks = tracksPendingAddToPlaylist,
             playlists = playlistsState.playlists,
             onSelectPlaylist = { playlist ->
                 onDismissAddToPlaylist()
-                viewModel.playlists.addTrackToPlaylist(
+                viewModel.playlists.addTracksToPlaylist(
                     playlistId = playlist.id,
                     playlistName = playlist.name,
-                    track = targetTrack,
+                    tracks = tracksPendingAddToPlaylist,
                 )
             },
             onCreateAndAdd = { newName ->
                 onDismissAddToPlaylist()
-                viewModel.playlists.createPlaylistAndAddTrack(newName, targetTrack)
+                viewModel.playlists.createPlaylistAndAddTracks(newName, tracksPendingAddToPlaylist)
             },
             onDismiss = onDismissAddToPlaylist,
         )

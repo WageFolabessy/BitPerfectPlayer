@@ -28,6 +28,8 @@ interface PlaylistStore {
 
     suspend fun addTracksToPlaylist(playlistId: Long, tracks: List<PlaybackTrack>): Result<Int>
 
+    suspend fun addTracksToPlaylistUnique(playlistId: Long, tracks: List<PlaybackTrack>): Result<BatchAddTracksToPlaylistSummary>
+
     suspend fun addTrackToPlaylistUnique(playlistId: Long, track: PlaybackTrack): Result<AddTrackToPlaylistOutcome>
 
     suspend fun removeEntryFromPlaylist(playlistId: Long, entryId: Long): Result<PlaylistTrackEntity?>

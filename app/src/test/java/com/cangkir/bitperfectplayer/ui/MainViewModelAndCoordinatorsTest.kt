@@ -30,12 +30,15 @@ import com.cangkir.bitperfectplayer.diagnostics.DiagnosticLogStats
 import com.cangkir.bitperfectplayer.diagnostics.DiagnosticShareResult
 import com.cangkir.bitperfectplayer.library.AddTrackToPlaylistOutcome
 import com.cangkir.bitperfectplayer.library.ArtistPhotoStorage
+import com.cangkir.bitperfectplayer.library.BatchAddTracksToPlaylistSummary
+import com.cangkir.bitperfectplayer.library.BatchPlaylistCandidate
 import com.cangkir.bitperfectplayer.library.GroupSortOption
 import com.cangkir.bitperfectplayer.library.GroupSortScope
 import com.cangkir.bitperfectplayer.library.GroupSortSpec
 import com.cangkir.bitperfectplayer.library.LibraryRepository
 import com.cangkir.bitperfectplayer.library.LibrarySnapshot
 import com.cangkir.bitperfectplayer.library.M3u8ImportSummary
+import com.cangkir.bitperfectplayer.library.PlaylistMembershipPolicy
 import com.cangkir.bitperfectplayer.library.PlaylistStore
 import com.cangkir.bitperfectplayer.library.PlaylistsUiSnapshot
 import com.cangkir.bitperfectplayer.library.ResolvedPlaylist
@@ -175,6 +178,41 @@ class MainViewModelAndCoordinatorsTest {
             val restoredEntries = h.viewModel.playlistsState.value.playlists.single().entries
             assertEquals(1, restoredEntries.size)
             assertEquals(track.uriString, restoredEntries.single().track.uriString)
+        } finally {
+            h.dispose()
+            testDispatcher.scheduler.advanceUntilIdle()
+        }
+    }
+
+    @Test
+    fun `playlist coordinator batch add and create deduplicate existing and intra-batch duplicates`() = runTest(testDispatcher) {
+        val track1 = sampleTrack(id = 21, title = "One", fingerprint = "fp-one")
+        val track2 = sampleTrack(id = 22, title = "Two", fingerprint = "fp-two")
+        val track3 = sampleTrack(id = 23, title = "Three", fingerprint = "fp-three")
+        val h = createHarness(tracks = listOf(track1, track2, track3))
+        try {
+            testDispatcher.scheduler.advanceUntilIdle()
+
+            h.viewModel.playlists.createPlaylistAndAddTracks("Batch Mix", listOf(track1, track2, track1))
+            testDispatcher.scheduler.advanceUntilIdle()
+
+            val created = h.viewModel.playlistsState.value.playlists.single()
+            assertEquals("Batch Mix", created.name)
+            assertEquals(listOf(track1.uriString, track2.uriString), created.entries.map { it.track.uriString })
+            assertEquals("Added 2 tracks to \"Batch Mix\" (1 already in playlist)", h.viewModel.uiSnackbarMessage.value?.message)
+
+            h.viewModel.playlists.addTracksToPlaylist(created.id, created.name, listOf(track2, track3))
+            testDispatcher.scheduler.advanceUntilIdle()
+            assertEquals(
+                listOf(track1.uriString, track2.uriString, track3.uriString),
+                h.viewModel.playlistsState.value.playlists.single().entries.map { it.track.uriString },
+            )
+            assertEquals("Added 1 track to \"Batch Mix\" (1 already in playlist)", h.viewModel.uiSnackbarMessage.value?.message)
+
+            h.viewModel.playlists.addTracksToPlaylist(created.id, created.name, listOf(track1, track2))
+            testDispatcher.scheduler.advanceUntilIdle()
+            assertEquals(3, h.viewModel.playlistsState.value.playlists.single().entries.size)
+            assertEquals("All 2 tracks are already in \"Batch Mix\"", h.viewModel.uiSnackbarMessage.value?.message)
         } finally {
             h.dispose()
             testDispatcher.scheduler.advanceUntilIdle()
@@ -616,6 +654,41 @@ class MainViewModelAndCoordinatorsTest {
             }
             publish()
             return Result.success(tracks.size)
+        }
+
+        override suspend fun addTracksToPlaylistUnique(
+            playlistId: Long,
+            tracks: List<PlaybackTrack>,
+        ): Result<BatchAddTracksToPlaylistSummary> {
+            val list = entriesByPlaylist[playlistId] ?: return Result.failure(IllegalStateException("Missing playlist"))
+            val filtered = PlaylistMembershipPolicy.filterUniqueTracksToAdd(
+                candidates = tracks.map { BatchPlaylistCandidate(it, it.contentFingerprint) },
+                persistedFingerprints = list.map { it.contentFingerprint },
+                persistedUris = list.map { it.trackUri },
+            )
+            filtered.tracksToInsert.forEach { candidate ->
+                tracksByUri[candidate.track.uriString] = candidate.track
+                list.add(
+                    PlaylistTrackEntity(
+                        id = nextEntryId++,
+                        playlistId = playlistId,
+                        contentFingerprint = candidate.normalizedFingerprint,
+                        trackUri = candidate.track.uriString.trim(),
+                        fileName = candidate.track.fileName,
+                        positionIndex = list.size,
+                        addedAtEpochMs = 1L,
+                    ),
+                )
+            }
+            if (filtered.tracksToInsert.isNotEmpty()) {
+                publish()
+            }
+            return Result.success(
+                BatchAddTracksToPlaylistSummary(
+                    addedCount = filtered.tracksToInsert.size,
+                    skippedDuplicateCount = filtered.skippedDuplicateCount,
+                ),
+            )
         }
 
         override suspend fun addTrackToPlaylistUnique(playlistId: Long, track: PlaybackTrack): Result<AddTrackToPlaylistOutcome> {

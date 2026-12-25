@@ -14,6 +14,14 @@ internal data class PreloadedTrack(
     val generation: Long,
 )
 
+internal sealed interface EndOfStreamPreloadResult {
+    data class SeamlessReuse(val track: PreloadedTrack) : EndOfStreamPreloadResult
+
+    data object PreserveForRebuild : EndOfStreamPreloadResult
+
+    data object None : EndOfStreamPreloadResult
+}
+
 /**
  * Internal collaborator managing background gapless next-track decoder pre-loading on the
  * dedicated `"BitPerfectGaplessPreload"` single-thread executor, OOM-safe header-only ReplayGain
@@ -149,23 +157,65 @@ internal class GaplessPreloadController(
     }
 
     /**
-     * Evaluates [GaplessTransitionPolicy.decide] at natural end-of-stream. When
-     * [GaplessTransitionAction.SEAMLESS_REUSE] applies, returns the ready [PreloadedTrack];
-     * otherwise closes any unused preloaded decoder and returns `null`.
+     * Evaluates [GaplessTransitionPolicy.decide] at natural end-of-stream.
+     * - [EndOfStreamPreloadResult.SeamlessReuse]: removes and returns the ready decoder for a 0 ms swap.
+     * - [EndOfStreamPreloadResult.PreserveForRebuild]: keeps the pre-opened decoder staged so the
+     *   post-drain `loadTrack` claims it without re-opening `MediaCodec` or re-scanning ReplayGain.
+     * - [EndOfStreamPreloadResult.None]: closes any stale or unusable preloaded decoder.
      */
-    fun pollSeamlessPreloadedTrack(currentFormat: DecodedPcmFormat, expectedGeneration: Long): PreloadedTrack? {
-        val preloaded = takePreloadedTrackIfReady(expectedGeneration)
-        val action = GaplessTransitionPolicy.decide(
-            gaplessEnabled = gaplessEnabled,
-            hasNextTrack = queuedNextRequest != null,
-            currentFormat = currentFormat.toStreamSignature(),
-            nextFormat = preloaded?.decoder?.format?.toStreamSignature(),
-        )
-        if (action == GaplessTransitionAction.SEAMLESS_REUSE && preloaded != null) {
-            return preloaded
+    fun pollEndOfStreamPreloadedTrack(currentFormat: DecodedPcmFormat, expectedGeneration: Long): EndOfStreamPreloadResult {
+        var decoderToClose: PcmAudioDecoder? = null
+        val result = synchronized(preloadLock) {
+            val existing = preloadedTrack ?: return@synchronized EndOfStreamPreloadResult.None
+            val matches = existing.generation == expectedGeneration &&
+                queuedNextRequest?.uri == existing.request.uri
+            if (!matches) {
+                preloadedTrack = null
+                preloadingUri = null
+                decoderToClose = existing.decoder
+                return@synchronized EndOfStreamPreloadResult.None
+            }
+            val action = GaplessTransitionPolicy.decide(
+                gaplessEnabled = gaplessEnabled,
+                hasNextTrack = queuedNextRequest != null,
+                currentFormat = currentFormat.toStreamSignature(),
+                nextFormat = existing.decoder.format.toStreamSignature(),
+            )
+            when {
+                action == GaplessTransitionAction.SEAMLESS_REUSE -> {
+                    preloadedTrack = null
+                    preloadingUri = null
+                    EndOfStreamPreloadResult.SeamlessReuse(existing)
+                }
+                action == GaplessTransitionAction.DRAIN_AND_REBUILD && gaplessEnabled -> {
+                    EndOfStreamPreloadResult.PreserveForRebuild
+                }
+                else -> {
+                    preloadedTrack = null
+                    preloadingUri = null
+                    decoderToClose = existing.decoder
+                    EndOfStreamPreloadResult.None
+                }
+            }
         }
-        preloaded?.let { runCatching { it.decoder.close() } }
-        return null
+        decoderToClose?.let { runCatching { it.close() } }
+        return result
+    }
+
+    /**
+     * Releases any preserved preloaded decoder when [completedGeneration] finishes without starting
+     * a successor track, without disturbing preloads belonging to a newer generation.
+     */
+    fun clearPreloadedForGenerationLocked(completedGeneration: Long) {
+        val toClose = synchronized(preloadLock) {
+            if (loadGeneration.get() != completedGeneration) return@synchronized null
+            queuedNextRequest = null
+            preloadingUri = null
+            val existing = preloadedTrack
+            preloadedTrack = null
+            existing?.decoder
+        }
+        toClose?.let { runCatching { it.close() } }
     }
 
     fun takePreloadedTrackMatchingUri(targetUri: Uri): PreloadedTrack? = synchronized(preloadLock) {

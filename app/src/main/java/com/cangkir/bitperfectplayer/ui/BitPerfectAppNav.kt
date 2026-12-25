@@ -84,7 +84,7 @@ private fun BitPerfectAppRootContent(viewModel: MainViewModel, visualAssets: Mai
     val trackInfoState by viewModel.trackInfoState.collectAsStateWithLifecycle()
     val uiSnackbarMessage by viewModel.uiSnackbarMessage.collectAsStateWithLifecycle()
 
-    var trackPendingAddToPlaylist by remember { mutableStateOf<PlaybackTrack?>(null) }
+    var tracksPendingAddToPlaylist by remember { mutableStateOf<List<PlaybackTrack>>(emptyList()) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val shellState = RootShellUiState(
@@ -96,7 +96,12 @@ private fun BitPerfectAppRootContent(viewModel: MainViewModel, visualAssets: Mai
     )
     val actions = remember(navController, rootPagerNavigator) {
         RootNavigationActions(
-            openAddToPlaylist = { track -> trackPendingAddToPlaylist = track },
+            openAddToPlaylist = { track -> tracksPendingAddToPlaylist = listOf(track) },
+            openAddTracksToPlaylist = { tracks ->
+                if (tracks.isNotEmpty()) {
+                    tracksPendingAddToPlaylist = tracks
+                }
+            },
             openNowPlaying = { rootPagerNavigator.openNowPlaying() },
             openQueue = { navController.navigate(AppNavRoutes.QUEUE) { launchSingleTop = true } },
             openDiagnostics = { navController.navigate(AppNavRoutes.DIAGNOSTICS) { launchSingleTop = true } },
@@ -108,8 +113,8 @@ private fun BitPerfectAppRootContent(viewModel: MainViewModel, visualAssets: Mai
     RootGlobalOverlays(
         viewModel = viewModel,
         playlistsState = playlistsState,
-        trackPendingAddToPlaylist = trackPendingAddToPlaylist,
-        onDismissAddToPlaylist = { trackPendingAddToPlaylist = null },
+        tracksPendingAddToPlaylist = tracksPendingAddToPlaylist,
+        onDismissAddToPlaylist = { tracksPendingAddToPlaylist = emptyList() },
         trackInfoState = trackInfoState,
         uiSnackbarMessage = uiSnackbarMessage,
         snackbarHostState = snackbarHostState,

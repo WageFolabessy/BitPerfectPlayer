@@ -51,6 +51,7 @@ import com.cangkir.bitperfectplayer.library.GroupSortScope
 import com.cangkir.bitperfectplayer.library.GroupSortSpec
 import com.cangkir.bitperfectplayer.library.LibraryGroup
 import com.cangkir.bitperfectplayer.library.LibrarySnapshot
+import com.cangkir.bitperfectplayer.library.TrackSelectionPolicy
 import com.cangkir.bitperfectplayer.library.TrackSortScope
 import com.cangkir.bitperfectplayer.library.TrackSortSpec
 import com.cangkir.bitperfectplayer.ui.GroupSortBottomSheet
@@ -85,6 +86,7 @@ fun LibraryScreen(
     onSetTrackSort: (TrackSortScope, TrackSortSpec) -> Unit,
     onSetGroupSort: (GroupSortScope, GroupSortSpec) -> Unit,
     onAddToPlaylist: (PlaybackTrack) -> Unit,
+    onAddTracksToPlaylist: (List<PlaybackTrack>) -> Unit = { tracks -> tracks.firstOrNull()?.let(onAddToPlaylist) },
     onShowTrackInfo: (PlaybackTrack) -> Unit,
     onToggleFavorite: (PlaybackTrack) -> Unit,
     onOpenDiagnostics: () -> Unit,
@@ -134,9 +136,30 @@ fun LibraryScreen(
     }
     var openedGroupName by rememberSaveable { mutableStateOf<String?>(null) }
     var openedArtistAlbumName by rememberSaveable { mutableStateOf<String?>(null) }
+    var isSelectionMode by remember { mutableStateOf(false) }
+    var selectedTrackUris by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     var activeTrackSortSheet by remember { mutableStateOf<TrackSortScope?>(null) }
     var activeGroupSortSheet by remember { mutableStateOf<GroupSortScope?>(null) }
+
+    val exitSelectionMode = remember {
+        {
+            isSelectionMode = false
+            selectedTrackUris = emptySet()
+        }
+    }
+    val enterSelectionMode = remember { { isSelectionMode = true } }
+    val toggleSelectTrack = remember {
+        { track: PlaybackTrack ->
+            selectedTrackUris = TrackSelectionPolicy.toggleUri(selectedTrackUris, track.uriString)
+        }
+    }
+    val longPressSelectTrack = remember {
+        { track: PlaybackTrack ->
+            isSelectionMode = true
+            selectedTrackUris = selectedTrackUris + track.uriString
+        }
+    }
 
     val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.READ_MEDIA_AUDIO
@@ -277,8 +300,86 @@ fun LibraryScreen(
         }
     }
 
+    LaunchedEffect(selectedTab, openedGroupName, openedArtistAlbumName) {
+        if (isSelectionMode) {
+            exitSelectionMode()
+        }
+    }
+
+    val filteredAllSongs = remember(libraryState.allSongs, searchQuery) {
+        LibraryAndLyricsCoordinator.filterTracks(libraryState.allSongs, searchQuery)
+    }
+    val selectionUniverseTracks: List<PlaybackTrack> = remember(
+        isArtistDetailOpen,
+        effectiveDetailGroup,
+        selectedTab,
+        libraryState.allSongs,
+        libraryState.recentlyPlayed,
+        libraryState.favorites,
+        openedGroup,
+        sortPrefs.albumDetail,
+    ) {
+        when {
+            isArtistDetailOpen -> ArtistDetailHelper.buildArtistDetail(
+                artistName = openedGroup.name,
+                artistTracks = openedGroup.tracks,
+                albumTrackSortSpec = sortPrefs.albumDetail,
+            ).allTracks
+            effectiveDetailGroup != null -> effectiveDetailGroup.tracks
+            selectedTab == LibraryTab.ALL_SONGS -> libraryState.allSongs
+            selectedTab == LibraryTab.RECENT -> libraryState.recentlyPlayed
+            selectedTab == LibraryTab.FAVORITES -> libraryState.favorites
+            else -> emptyList()
+        }
+    }
+    val visibleSelectableTracks: List<PlaybackTrack> = remember(
+        isArtistDetailOpen,
+        effectiveDetailGroup,
+        selectedTab,
+        filteredAllSongs,
+        selectionUniverseTracks,
+    ) {
+        if (!isArtistDetailOpen && effectiveDetailGroup == null && selectedTab == LibraryTab.ALL_SONGS) {
+            filteredAllSongs
+        } else {
+            selectionUniverseTracks
+        }
+    }
+    val visibleSelectableUris = remember(visibleSelectableTracks) {
+        visibleSelectableTracks.map { it.uriString }
+    }
+    val allVisibleSelected = remember(selectedTrackUris, visibleSelectableUris) {
+        TrackSelectionPolicy.areAllVisibleSelected(selectedTrackUris, visibleSelectableUris)
+    }
+    LaunchedEffect(isSelectionMode, selectionUniverseTracks) {
+        if (isSelectionMode) {
+            val available = selectionUniverseTracks.mapTo(HashSet()) { it.uriString }
+            val pruned = TrackSelectionPolicy.pruneMissing(selectedTrackUris, available)
+            if (pruned != selectedTrackUris) {
+                selectedTrackUris = pruned
+            }
+        }
+    }
+    val toggleSelectAllVisible = remember(visibleSelectableUris) {
+        {
+            selectedTrackUris = TrackSelectionPolicy.toggleAllVisible(selectedTrackUris, visibleSelectableUris)
+        }
+    }
+    val triggerAddSelectedToPlaylist = remember(selectionUniverseTracks, selectedTrackUris, onAddTracksToPlaylist) {
+        {
+            val ordered = TrackSelectionPolicy.resolveOrderedSelection(selectionUniverseTracks, selectedTrackUris)
+            if (ordered.isNotEmpty()) {
+                onAddTracksToPlaylist(ordered)
+                exitSelectionMode()
+            }
+        }
+    }
+
     BackHandler(enabled = openedArtistAlbumName != null || openedGroup != null) {
         navigateDetailBack()
+    }
+    BackHandler(enabled = isSelectionMode) {
+        exitSelectionMode()
     }
 
     val albumThemeCandidates = remember(isAnyAlbumDetailOpen, effectiveDetailGroup) {
@@ -352,6 +453,19 @@ fun LibraryScreen(
                 onResetCustomArtistPhoto = onResetCustomArtistPhoto,
                 isForegroundPage = isForegroundPage,
                 onContextualDynamicThemeChanged = onContextualDynamicThemeChanged,
+                isSelectionMode = isSelectionMode,
+                selectedTrackUris = selectedTrackUris,
+                onEnterSelectionMode = enterSelectionMode,
+                onExitSelectionMode = exitSelectionMode,
+                onToggleSelectTrack = toggleSelectTrack,
+                onLongPressSelectTrack = longPressSelectTrack,
+                onToggleSelectAll = toggleSelectAllVisible,
+                onAddSelectedToPlaylist = triggerAddSelectedToPlaylist,
+                onAddAllToPlaylist = {
+                    if (selectionUniverseTracks.isNotEmpty()) {
+                        onAddTracksToPlaylist(selectionUniverseTracks)
+                    }
+                },
             )
             return@AlbumDetailDynamicThemeWrapper
         }
@@ -368,21 +482,31 @@ fun LibraryScreen(
                 WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
             ),
             topBar = {
-                LibraryTopAppBar(
-                    openedGroupTitle = effectiveDetailGroup?.name,
-                    backTargetLabel = if (isArtistAlbumDetailOpen) {
-                        openedGroup.name
-                    } else {
-                        selectedTab.label
-                    },
-                    statusText = statusText,
-                    statusDotColor = statusDotColor,
-                    isBitPerfectActive = isBitPerfectActive,
-                    onCloseGroup = navigateDetailBack,
-                    onImportFolder = launchImportFolder,
-                    onOpenQueue = onOpenQueue,
-                    onOpenDiagnostics = onOpenDiagnostics,
-                )
+                if (isSelectionMode) {
+                    LibrarySelectionTopAppBar(
+                        selectedCount = selectedTrackUris.size,
+                        allVisibleSelected = allVisibleSelected,
+                        onExitSelection = exitSelectionMode,
+                        onToggleSelectAll = toggleSelectAllVisible,
+                        onAddToPlaylist = triggerAddSelectedToPlaylist,
+                    )
+                } else {
+                    LibraryTopAppBar(
+                        openedGroupTitle = effectiveDetailGroup?.name,
+                        backTargetLabel = if (isArtistAlbumDetailOpen) {
+                            openedGroup.name
+                        } else {
+                            selectedTab.label
+                        },
+                        statusText = statusText,
+                        statusDotColor = statusDotColor,
+                        isBitPerfectActive = isBitPerfectActive,
+                        onCloseGroup = navigateDetailBack,
+                        onImportFolder = launchImportFolder,
+                        onOpenQueue = onOpenQueue,
+                        onOpenDiagnostics = onOpenDiagnostics,
+                    )
+                }
             },
         ) { innerPadding ->
             Column(
@@ -460,11 +584,22 @@ fun LibraryScreen(
                         onAddToPlaylist = onAddToPlaylist,
                         onShowTrackInfo = onShowTrackInfo,
                         onToggleFavorite = onToggleFavorite,
+                        isSelectionMode = isSelectionMode,
+                        selectedTrackUris = selectedTrackUris,
+                        onEnterSelectionMode = enterSelectionMode,
+                        onToggleSelectTrack = toggleSelectTrack,
+                        onLongPressSelectTrack = longPressSelectTrack,
+                        onAddAllToPlaylist = {
+                            if (effectiveDetailGroup.tracks.isNotEmpty()) {
+                                onAddTracksToPlaylist(effectiveDetailGroup.tracks)
+                            }
+                        },
                     )
                 } else {
                     HorizontalPager(
                         state = pagerState,
                         key = { page -> LibraryTab.fromPageIndex(page).name },
+                        userScrollEnabled = !isSelectionMode,
                         verticalAlignment = Alignment.Top,
                         modifier = Modifier
                             .weight(1f)
@@ -474,6 +609,7 @@ fun LibraryScreen(
                         LibraryPagerPageContent(
                             tab = LibraryTab.fromPageIndex(page),
                             libraryState = libraryState,
+                            filteredAllSongs = filteredAllSongs,
                             searchQuery = searchQuery,
                             onSearchQueryChange = onSearchQueryChange,
                             favoriteTrackUris = favoriteTrackUris,
@@ -487,6 +623,11 @@ fun LibraryScreen(
                             albumsListState = albumsListState,
                             recentListState = recentListState,
                             favoritesListState = favoritesListState,
+                            isSelectionMode = isSelectionMode,
+                            selectedTrackUris = selectedTrackUris,
+                            onEnterSelectionMode = enterSelectionMode,
+                            onToggleSelectTrack = toggleSelectTrack,
+                            onLongPressSelectTrack = longPressSelectTrack,
                             onRefreshLibrary = onRefreshLibrary,
                             onImportFolder = launchImportFolder,
                             onOpenTrackSort = { activeTrackSortSheet = it },
@@ -511,6 +652,7 @@ fun LibraryScreen(
 private fun LibraryPagerPageContent(
     tab: LibraryTab,
     libraryState: LibrarySnapshot,
+    filteredAllSongs: List<PlaybackTrack>,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     favoriteTrackUris: Set<String>,
@@ -524,6 +666,11 @@ private fun LibraryPagerPageContent(
     albumsListState: LazyListState,
     recentListState: LazyListState,
     favoritesListState: LazyListState,
+    isSelectionMode: Boolean,
+    selectedTrackUris: Set<String>,
+    onEnterSelectionMode: () -> Unit,
+    onToggleSelectTrack: (PlaybackTrack) -> Unit,
+    onLongPressSelectTrack: (PlaybackTrack) -> Unit,
     onRefreshLibrary: () -> Unit,
     onImportFolder: () -> Unit,
     onOpenTrackSort: (TrackSortScope) -> Unit,
@@ -540,21 +687,19 @@ private fun LibraryPagerPageContent(
     val sortPrefs = libraryState.sortPreferences
     when (tab) {
         LibraryTab.ALL_SONGS -> {
-            val filtered = remember(libraryState.allSongs, searchQuery) {
-                LibraryAndLyricsCoordinator.filterTracks(libraryState.allSongs, searchQuery)
-            }
             Column(modifier = Modifier.fillMaxSize()) {
                 CompactSearchBarRow(
                     query = searchQuery,
-                    shownCount = filtered.size,
+                    shownCount = filteredAllSongs.size,
                     totalCount = libraryState.allSongs.size,
                     sortLabel = sortPrefs.allSongs.compactLabel,
                     onQueryChange = onSearchQueryChange,
                     onRefresh = onRefreshLibrary,
                     onOpenSort = { onOpenTrackSort(TrackSortScope.ALL_SONGS) },
+                    onEnterSelectionMode = if (!isSelectionMode && filteredAllSongs.isNotEmpty()) onEnterSelectionMode else null,
                 )
                 TrackListView(
-                    tracks = filtered,
+                    tracks = filteredAllSongs,
                     scrollResetKey = Pair(sortPrefs.allSongs, searchQuery.trim()),
                     albumArtworkLoader = albumArtworkLoader,
                     emptyTitle = if (searchQuery.isNotBlank()) "No matching tracks" else "No local audio tracks",
@@ -570,6 +715,10 @@ private fun LibraryPagerPageContent(
                         .weight(1f)
                         .fillMaxWidth(),
                     listState = allSongsListState,
+                    isSelectionMode = isSelectionMode,
+                    selectedTrackUris = selectedTrackUris,
+                    onToggleSelectTrack = onToggleSelectTrack,
+                    onLongPressSelectTrack = onLongPressSelectTrack,
                     onPlayTracks = { displayedTracks, displayedIndex ->
                         val tappedTrack = displayedTracks.getOrNull(displayedIndex)
                         if (tappedTrack != null && searchQuery.isNotBlank()) {
@@ -638,6 +787,7 @@ private fun LibraryPagerPageContent(
                     countLabel = "$recentCount ${if (recentCount == 1) "track" else "tracks"}",
                     sortLabel = sortPrefs.recent.compactLabel,
                     onOpenSort = { onOpenTrackSort(TrackSortScope.RECENT) },
+                    onEnterSelectionMode = if (!isSelectionMode) onEnterSelectionMode else null,
                 )
             }
             TrackListView(
@@ -653,6 +803,10 @@ private fun LibraryPagerPageContent(
                     .weight(1f)
                     .fillMaxWidth(),
                 listState = recentListState,
+                isSelectionMode = isSelectionMode,
+                selectedTrackUris = selectedTrackUris,
+                onToggleSelectTrack = onToggleSelectTrack,
+                onLongPressSelectTrack = onLongPressSelectTrack,
                 onPlayTracks = { tracks, index -> onPlayTracks(tracks, index, QueueContext.recent()) },
                 onEnqueueTrack = onEnqueueTrack,
                 onEnqueueNext = onEnqueueNext,
@@ -669,6 +823,7 @@ private fun LibraryPagerPageContent(
                     countLabel = "$favCount ${if (favCount == 1) "track" else "tracks"}",
                     sortLabel = sortPrefs.favorites.compactLabel,
                     onOpenSort = { onOpenTrackSort(TrackSortScope.FAVORITES) },
+                    onEnterSelectionMode = if (!isSelectionMode) onEnterSelectionMode else null,
                 )
             }
             TrackListView(
@@ -684,6 +839,10 @@ private fun LibraryPagerPageContent(
                     .weight(1f)
                     .fillMaxWidth(),
                 listState = favoritesListState,
+                isSelectionMode = isSelectionMode,
+                selectedTrackUris = selectedTrackUris,
+                onToggleSelectTrack = onToggleSelectTrack,
+                onLongPressSelectTrack = onLongPressSelectTrack,
                 onPlayTracks = { tracks, index -> onPlayTracks(tracks, index, QueueContext.favorites()) },
                 onEnqueueTrack = onEnqueueTrack,
                 onEnqueueNext = onEnqueueNext,

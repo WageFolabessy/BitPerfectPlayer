@@ -44,6 +44,12 @@ internal fun GroupDetailTrackList(
     onAddToPlaylist: (PlaybackTrack) -> Unit,
     onShowTrackInfo: (PlaybackTrack) -> Unit,
     onToggleFavorite: (PlaybackTrack) -> Unit,
+    isSelectionMode: Boolean = false,
+    selectedTrackUris: Set<String> = emptySet(),
+    onEnterSelectionMode: (() -> Unit)? = null,
+    onToggleSelectTrack: ((PlaybackTrack) -> Unit)? = null,
+    onLongPressSelectTrack: ((PlaybackTrack) -> Unit)? = null,
+    onAddAllToPlaylist: (() -> Unit)? = null,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         if (showTrackNumber && group.tracks.isNotEmpty()) {
@@ -67,6 +73,9 @@ internal fun GroupDetailTrackList(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+            if (!isSelectionMode && group.tracks.isNotEmpty() && onEnterSelectionMode != null) {
+                InlineSelectTriggerButton(onClick = onEnterSelectionMode)
+            }
             InlineSortTriggerButton(
                 label = sortLabel,
                 onClick = onOpenSort,
@@ -78,6 +87,15 @@ internal fun GroupDetailTrackList(
             onShuffle = { onShuffleTracks(group.tracks) },
             overflowContentDescription = "Queue options for ${groupContext.sourceLabel}",
         ) { dismiss ->
+            if (onAddAllToPlaylist != null) {
+                DropdownMenuItem(
+                    text = { Text("Add All to Playlist") },
+                    onClick = {
+                        dismiss()
+                        onAddAllToPlaylist()
+                    },
+                )
+            }
             DropdownMenuItem(
                 text = { Text("Play Next") },
                 onClick = {
@@ -107,6 +125,10 @@ internal fun GroupDetailTrackList(
             favoriteTrackUris = favoriteTrackUris,
             favoriteFingerprints = favoriteFingerprints,
             showTrackNumber = showTrackNumber,
+            isSelectionMode = isSelectionMode,
+            selectedTrackUris = selectedTrackUris,
+            onToggleSelectTrack = onToggleSelectTrack,
+            onLongPressSelectTrack = onLongPressSelectTrack,
             onPlayTracks = onPlayTracks,
             onEnqueueTrack = onEnqueueTrack,
             onEnqueueNext = onEnqueueNext,

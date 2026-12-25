@@ -2,6 +2,9 @@ package com.cangkir.bitperfectplayer.audio
 
 import android.app.Application
 import android.net.Uri
+import androidx.test.core.app.ApplicationProvider
+import com.cangkir.bitperfectplayer.diagnostics.LocalDiagnosticLogger
+import java.io.File
 import java.nio.ByteBuffer
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -315,6 +318,101 @@ class AudioOutputEngineCoordinationTest {
         assertFalse("Format mismatch must not trigger seamless gapless callback", gaplessEvents.contains(track3Mismatch.uri))
         val mismatchedDecoder = harness.decoderFactory.openedDecoders.last()
         assertTrue("Unused mismatched preloaded decoder must be closed cleanly", mismatchedDecoder.closed.get())
+    }
+
+    @Test
+    fun crossSampleRateEos_preservesPreloadedDecoderForNextTrackLoadWithoutReopeningCodec() {
+        val track1 = testRequest("content://test/cross_rate_48k.flac", "01_48k.flac", expectedDurationMs = 1_000L)
+        val track2 = testRequest("content://test/cross_rate_96k.flac", "02_96k.flac", expectedDurationMs = 60_000L)
+        val track1Gate = CountDownLatch(1)
+        lateinit var harness: CoordinationHarness
+
+        harness = createHarness(
+            onTrackCompleted = { harness.engine.loadTrack(track2) },
+            decoderOpener = { req, _ ->
+                if (req.uri == track1.uri) {
+                    FakePcmDecoder(
+                        format = pcm16Format(sampleRateHz = 48_000, durationMs = 1_000L),
+                        totalChunks = 10,
+                        chunkFrames = 4_800,
+                        onAfterRead = { emitted ->
+                            if (emitted == 1) track1Gate.await(5, TimeUnit.SECONDS)
+                        },
+                    )
+                } else {
+                    FakePcmDecoder(
+                        format = pcm16Format(sampleRateHz = 96_000, durationMs = 60_000L),
+                        totalChunks = 500,
+                        chunkFrames = 960,
+                    )
+                }
+            },
+        )
+
+        harness.engine.setGaplessEnabled(true)
+        harness.engine.loadTrack(track1)
+        awaitCondition("track1 should start playing") {
+            harness.engine.state.value.status == PlaybackStatus.PLAYING &&
+                harness.engine.state.value.activeTrackUri == track1.uri
+        }
+
+        harness.engine.setNextTrack(track2)
+        awaitCondition("track2 should start preloading before track1 EOS") {
+            harness.decoderFactory.openedUris.contains(track2.uri)
+        }
+        harness.awaitPreloadFence()
+        track1Gate.countDown()
+
+        awaitCondition("track2 should start PLAYING on a rebuilt 96 kHz sink") {
+            harness.engine.state.value.status == PlaybackStatus.PLAYING &&
+                harness.engine.state.value.activeTrackUri == track2.uri
+        }
+
+        assertEquals("Cross-rate transition must drain and rebuild sink", 2, harness.sinkFactory.createdSinks.size)
+        assertEquals(
+            "Preserved preloaded decoder must be handed off without reopening codec",
+            1,
+            harness.decoderFactory.openedUris.count { it == track2.uri },
+        )
+        assertTrue("track1 decoder must be closed", harness.decoderFactory.openedDecoders.first().closed.get())
+        assertFalse("Reused track2 decoder must remain open while playing", harness.decoderFactory.openedDecoders.last().closed.get())
+
+        harness.engine.release()
+        awaitCondition("All decoders must close on release") {
+            harness.decoderFactory.openedDecoders.all { it.closed.get() }
+        }
+    }
+
+    @Test
+    fun pausedSeekLatency_emitsUnifiedSeekLatencyTelemetrySchema() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val logger = LocalDiagnosticLogger(context)
+        logger.clearAllLogs()
+        try {
+            logger.setEnabled(true)
+            val metrics = EnginePlaybackMetrics(
+                safetyController = AudioSafetyController(),
+                diagnosticLogger = logger,
+                clock = EngineClock { 1_250L },
+                isDebugBuild = false,
+            )
+
+            metrics.logPausedSeekLatency(seekStartMs = 1_200L, targetMs = 12_345L, actualMs = 12_300L)
+            logger.flushSync()
+
+            val perfText = File(logger.logDir, "performance.txt").readText()
+            assertTrue("Expected SEEK_LATENCY record: $perfText", perfText.contains("SEEK_LATENCY"))
+            assertTrue("Expected seekMs=50: $perfText", perfText.contains("seekMs=50"))
+            assertTrue("Expected targetPosMs=12345: $perfText", perfText.contains("targetPosMs=12345"))
+            assertTrue("Expected actualPosMs=12300: $perfText", perfText.contains("actualPosMs=12300"))
+            assertTrue("Expected wasPlaying=false: $perfText", perfText.contains("wasPlaying=false"))
+            assertFalse("Legacy targetMs key must not be emitted: $perfText", perfText.contains("targetMs="))
+            assertFalse("Legacy actualMs key must not be emitted: $perfText", perfText.contains("actualMs="))
+            assertFalse("Legacy state=paused key must not be emitted: $perfText", perfText.contains("state=paused"))
+        } finally {
+            logger.setEnabled(false)
+            logger.clearAllLogs()
+        }
     }
 
     @Test

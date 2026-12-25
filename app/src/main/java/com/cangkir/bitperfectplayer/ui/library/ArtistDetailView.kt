@@ -7,8 +7,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -36,6 +38,7 @@ import com.cangkir.bitperfectplayer.library.ArtistDetailHelper
 import com.cangkir.bitperfectplayer.library.ArtistPhotoStore
 import com.cangkir.bitperfectplayer.library.EmbeddedArtworkSlot
 import com.cangkir.bitperfectplayer.library.LibraryGroup
+import com.cangkir.bitperfectplayer.library.TrackSelectionPolicy
 import com.cangkir.bitperfectplayer.library.TrackSortSpec
 import com.cangkir.bitperfectplayer.ui.theme.BitPerfectPlayerTheme
 import com.cangkir.bitperfectplayer.ui.theme.CoverThemeColorCache
@@ -85,6 +88,15 @@ internal fun ArtistDetailView(
     isForegroundPage: Boolean = true,
     onContextualDynamicThemeChanged: ((DynamicThemeTokens?) -> Unit)? = null,
     dynamicThemeIntensity: DynamicThemeIntensity = DynamicThemeIntensity.VIBRANT,
+    isSelectionMode: Boolean = false,
+    selectedTrackUris: Set<String> = emptySet(),
+    onEnterSelectionMode: () -> Unit = {},
+    onExitSelectionMode: () -> Unit = {},
+    onToggleSelectTrack: (PlaybackTrack) -> Unit = {},
+    onLongPressSelectTrack: (PlaybackTrack) -> Unit = {},
+    onToggleSelectAll: () -> Unit = {},
+    onAddSelectedToPlaylist: () -> Unit = {},
+    onAddAllToPlaylist: (() -> Unit)? = null,
 ) {
     val artistName = artistGroup.name
     val artistDetail = remember(artistName, artistGroup.tracks, albumTrackSortSpec) {
@@ -168,85 +180,117 @@ internal fun ArtistDetailView(
             LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
         val heroHeight = if (isCompactHeight) 220.dp else 280.dp
         val artistContext = remember(artistName) { QueueContext.artist(artistName) }
+        val allVisibleSelected = remember(selectedTrackUris, artistDetail.allTracks) {
+            TrackSelectionPolicy.areAllVisibleSelected(
+                selectedUris = selectedTrackUris,
+                visibleSelectableUris = artistDetail.allTracks.map { it.uriString },
+            )
+        }
 
-        LazyColumn(
-            state = listState,
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background),
-            contentPadding = PaddingValues(bottom = 16.dp),
         ) {
-            item(key = "artist_hero", contentType = "artist_hero") {
-                ArtistHeroBanner(
-                    artistName = artistName,
-                    resolvedHero = resolvedHero,
-                    heroHeight = heroHeight,
-                    hasTracks = artistDetail.allTracks.isNotEmpty(),
-                    onBack = onBack,
-                    onPickPhoto = launchPickArtistPhoto,
-                    onResetPhoto = { onResetCustomArtistPhoto(artistName) },
-                    onEnqueueAllNext = onEnqueueAllNext,
-                    onEnqueueAll = onEnqueueAll,
+            if (isSelectionMode) {
+                LibrarySelectionTopAppBar(
+                    selectedCount = selectedTrackUris.size,
+                    allVisibleSelected = allVisibleSelected,
+                    onExitSelection = onExitSelectionMode,
+                    onToggleSelectAll = onToggleSelectAll,
+                    onAddToPlaylist = onAddSelectedToPlaylist,
                 )
             }
-
-            item(key = "artist_identity_controls", contentType = "artist_identity") {
-                ArtistIdentityAndControls(
-                    artistName = artistName,
-                    summaryLine = artistDetail.summaryLine,
-                    hasTracks = artistDetail.allTracks.isNotEmpty(),
-                    onPlayAll = { onPlayTracks(artistDetail.allTracks, 0) },
-                    onShuffle = { onShuffleTracks(artistDetail.allTracks) },
-                )
-            }
-
-            if (artistDetail.albums.isNotEmpty()) {
-                item(key = "artist_albums_carousel", contentType = "artist_albums") {
-                    ArtistAlbumsSection(
-                        albums = artistDetail.albums,
-                        albumArtworkLoader = albumArtworkLoader,
-                        dynamicCoverThemeEnabled = dynamicCoverThemeEnabled,
-                        coverThemeColorCache = coverThemeColorCache,
-                        onOpenAlbum = onOpenAlbum,
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.background),
+                contentPadding = PaddingValues(bottom = 16.dp),
+            ) {
+                item(key = "artist_hero", contentType = "artist_hero") {
+                    ArtistHeroBanner(
+                        artistName = artistName,
+                        resolvedHero = resolvedHero,
+                        heroHeight = heroHeight,
+                        hasTracks = artistDetail.allTracks.isNotEmpty(),
+                        onBack = onBack,
+                        onPickPhoto = launchPickArtistPhoto,
+                        onResetPhoto = { onResetCustomArtistPhoto(artistName) },
+                        onEnqueueAllNext = onEnqueueAllNext,
+                        onEnqueueAll = onEnqueueAll,
+                        onAddAllToPlaylist = onAddAllToPlaylist,
                     )
                 }
-            }
 
-            item(key = "artist_tracks_header", contentType = "artist_tracks_header") {
-                ArtistTracksSectionHeader(
-                    trackCount = artistDetail.allTracks.size,
-                    sortLabel = artistTrackSortLabel,
-                    onOpenSort = onOpenSort,
-                )
-            }
+                item(key = "artist_identity_controls", contentType = "artist_identity") {
+                    ArtistIdentityAndControls(
+                        artistName = artistName,
+                        summaryLine = artistDetail.summaryLine,
+                        hasTracks = artistDetail.allTracks.isNotEmpty(),
+                        onPlayAll = { onPlayTracks(artistDetail.allTracks, 0) },
+                        onShuffle = { onShuffleTracks(artistDetail.allTracks) },
+                    )
+                }
 
-            itemsIndexed(
-                items = artistDetail.allTracks,
-                key = { _, track -> "${artistContext.sourceKey}:${track.uriString}" },
-                contentType = { _, _ -> "artist_track_row" },
-            ) { index, track ->
-                val isActive = track.uriString == activeTrackUri
-                val isFav = track.uriString in favoriteTrackUris ||
-                    track.contentFingerprint?.lowercase()?.let { it in favoriteFingerprints } == true
+                if (artistDetail.albums.isNotEmpty()) {
+                    item(key = "artist_albums_carousel", contentType = "artist_albums") {
+                        ArtistAlbumsSection(
+                            albums = artistDetail.albums,
+                            albumArtworkLoader = albumArtworkLoader,
+                            dynamicCoverThemeEnabled = dynamicCoverThemeEnabled,
+                            coverThemeColorCache = coverThemeColorCache,
+                            onOpenAlbum = onOpenAlbum,
+                        )
+                    }
+                }
 
-                TrackListRow(
-                    track = track,
-                    isActive = isActive,
-                    isFavorite = isFav,
-                    showTrackNumber = false,
-                    albumArtworkLoader = albumArtworkLoader,
-                    onPlay = { onPlayTracks(artistDetail.allTracks, index) },
-                    onToggleFavorite = onToggleFavorite,
-                    onEnqueueNext = onEnqueueNext,
-                    onEnqueueTrack = onEnqueueTrack,
-                    onAddToPlaylist = onAddToPlaylist,
-                    onShowTrackInfo = onShowTrackInfo,
-                )
-                HorizontalDivider(
-                    thickness = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-                    modifier = Modifier.padding(start = 76.dp, end = 16.dp),
-                )
+                item(key = "artist_tracks_header", contentType = "artist_tracks_header") {
+                    ArtistTracksSectionHeader(
+                        trackCount = artistDetail.allTracks.size,
+                        sortLabel = artistTrackSortLabel,
+                        onOpenSort = onOpenSort,
+                        onEnterSelectionMode = if (!isSelectionMode && artistDetail.allTracks.isNotEmpty()) {
+                            onEnterSelectionMode
+                        } else {
+                            null
+                        },
+                    )
+                }
+
+                itemsIndexed(
+                    items = artistDetail.allTracks,
+                    key = { _, track -> "${artistContext.sourceKey}:${track.uriString}" },
+                    contentType = { _, _ -> "artist_track_row" },
+                ) { index, track ->
+                    val isActive = track.uriString == activeTrackUri
+                    val isFav = track.uriString in favoriteTrackUris ||
+                        track.contentFingerprint?.lowercase()?.let { it in favoriteFingerprints } == true
+
+                    TrackListRow(
+                        track = track,
+                        isActive = isActive,
+                        isFavorite = isFav,
+                        showTrackNumber = false,
+                        albumArtworkLoader = albumArtworkLoader,
+                        isSelectionMode = isSelectionMode,
+                        isSelected = isSelectionMode && track.uriString in selectedTrackUris,
+                        onToggleSelect = { onToggleSelectTrack(track) },
+                        onLongPressSelect = { onLongPressSelectTrack(track) },
+                        onPlay = { onPlayTracks(artistDetail.allTracks, index) },
+                        onToggleFavorite = onToggleFavorite,
+                        onEnqueueNext = onEnqueueNext,
+                        onEnqueueTrack = onEnqueueTrack,
+                        onAddToPlaylist = onAddToPlaylist,
+                        onShowTrackInfo = onShowTrackInfo,
+                    )
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                        modifier = Modifier.padding(start = 76.dp, end = 16.dp),
+                    )
+                }
             }
         }
     }

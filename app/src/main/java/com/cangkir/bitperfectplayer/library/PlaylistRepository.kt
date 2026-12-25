@@ -236,6 +236,49 @@ class PlaylistRepository(
         }
     }
 
+    override suspend fun addTracksToPlaylistUnique(
+        playlistId: Long,
+        tracks: List<PlaybackTrack>,
+    ): Result<BatchAddTracksToPlaylistSummary> = withContext(Dispatchers.IO) {
+        if (tracks.isEmpty()) {
+            return@withContext Result.success(BatchAddTracksToPlaylistSummary(addedCount = 0, skippedDuplicateCount = 0))
+        }
+        runCatching {
+            val now = System.currentTimeMillis()
+            val existing = playlistDao.getTracksForPlaylist(playlistId)
+            val candidates = tracks.map { track ->
+                val rawFp = track.contentFingerprint?.takeIf { it.isNotBlank() }
+                    ?: fingerprintProvider.computeFingerprint(track.uriString.toUri()).getOrNull()
+                val normalizedFp = rawFp?.let { PersistenceSanitizer.normalizeFingerprint(it) }?.takeIf { it.isNotEmpty() }
+                BatchPlaylistCandidate(track = track, normalizedFingerprint = normalizedFp)
+            }
+            val filtered = PlaylistMembershipPolicy.filterUniqueTracksToAdd(
+                candidates = candidates,
+                persistedFingerprints = existing.map { it.contentFingerprint },
+                persistedUris = existing.map { it.trackUri },
+            )
+            if (filtered.tracksToInsert.isNotEmpty()) {
+                var nextPos = (playlistDao.getMaxPositionIndex(playlistId) ?: -1) + 1
+                val entities = filtered.tracksToInsert.map { candidate ->
+                    PlaylistTrackEntity(
+                        playlistId = playlistId,
+                        contentFingerprint = candidate.normalizedFingerprint,
+                        trackUri = candidate.track.uriString.trim(),
+                        fileName = PersistenceSanitizer.sanitizeDisplayText(candidate.track.fileName, "Unknown"),
+                        positionIndex = nextPos++,
+                        addedAtEpochMs = now,
+                    )
+                }
+                playlistDao.insertPlaylistTracks(entities)
+                playlistDao.touchPlaylist(playlistId = playlistId, updatedAtEpochMs = now)
+            }
+            BatchAddTracksToPlaylistSummary(
+                addedCount = filtered.tracksToInsert.size,
+                skippedDuplicateCount = filtered.skippedDuplicateCount,
+            )
+        }
+    }
+
     override suspend fun addTrackToPlaylistUnique(playlistId: Long, track: PlaybackTrack): Result<AddTrackToPlaylistOutcome> =
         withContext(Dispatchers.IO) {
             runCatching {
